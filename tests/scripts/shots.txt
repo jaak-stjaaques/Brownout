@@ -1,0 +1,33 @@
+# The screenshots of docs/screenshots and the hub card: tests/run_host.sh tests/scripts/shots.txt (BROWNOUT)
+# buttons: 0 OCT- 1 OCT+ 2 FX 3 SEL 4 ENV 5 LFO 6 EDIT 7 GLO 8 HOME 9 SAVE 10 ARP 11 SEQ 12 PLAY 13 REC
+# encoders: 0 SELECT 1 ALGORITHM 2..5 KNOB1..4 6 PRESETS
+# keys: bit 0 = F1; A1 = bit 4
+900 shot
+1000 btn 7
+1050 keys 0x10
+1100 keys 0
+1200 btn 8
+1300 enc 6 1
+1400 btn 3
+1500 keys 0x10
+2500 keys 0
+4990 shot
+5100 btndown 3
+9000 shot
+9100 btnup 3
+9200 btn 8
+9300 enc 6 3
+11500 btn 6
+14000 shot
+14100 btn 4
+14500 shot
+14600 btn 2
+15000 shot
+15100 btn 5
+15150 enc 6 1
+17500 shot
+17600 btn 7
+19500 shot
+19600 btn 7
+19800 shot
+20000 end
