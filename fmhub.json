@@ -1,0 +1,12 @@
+{
+  "what": "A drone instrument built round one starved fuzz. A key is a chord, and all the chords go through the same pair of modelled transistors: BIAS is the voltage they run on, 8 V down to 0.8, on a live voltmeter. Around 1 V it breaks: it spits, chokes and comes back. AROUND lets an octave layer pass round the fuzz so the chords stay clear. FEEDBACK makes it howl. SEL: HOLD, or BROWNOUT while held (the voltage collapses, over half a second to five minutes). GRIND, SAG, SUB, HALL, finger-picking ARP, a SEQ of chords and notes, a STRING wave with drifting harmonics, 55 scales.",
+  "kinds": [
+    "synth",
+    "experimental"
+  ],
+  "play": "https://joakimeriksson.github.io/fm1-emu/",
+  "cheat": "https://github.com/jaak-stjaaques/Brownout/blob/main/docs/OPERATOR-MANUAL.md",
+  "image": "docs/fmhub-card.png",
+  "color": "#FF4E2C",
+  "sounds": "presets"
+}
