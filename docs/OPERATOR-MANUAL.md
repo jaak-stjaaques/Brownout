@@ -95,7 +95,8 @@ Beside it, the sound itself. Under it, the newest chord.
 <p align="center"><img src="screenshots/brownout.png" width="320" alt="HOME page during a BROWNOUT: the voltmeter reads 0.86 volts and the sound is almost a flat line"></p>
 
 **FEEDBACK** shows under the scope when it is on. It blooms over a second or two after a chord starts, on one harmonic of
-the newest chord (each new chord finds another), and fades with the chords. Turned up, it keeps the fuzz open: at 1 V it
+the newest chord (each new chord finds another). When the chords have gone, it goes on howling by itself and fades
+away later than they do: for about 2 seconds with a little FEEDBACK, for about 5 with a lot. Turned up, it keeps the fuzz open: at 1 V it
 breaks less.
 
 **A BROWNOUT**: hold SEL. The voltage falls from BIAS to FLOOR, over the time set with FALL, and the sound tears apart on

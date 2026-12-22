@@ -265,6 +265,14 @@ def feedback():
         i = int(np.argmax(s * q))
         r.append((float(s[max(0, i - 20):i + 20].sum() / s.sum()), f[i]))
         measure(f"FEEDBACK {v * 2:3d}", a, 1, 10)
+    # the tail: after the keys, the howl fades, longer with more FEEDBACK
+    tl = []
+    for v in (0, 50):
+        a = run(f"tail{v}", [*KEY_A, f"400 enc {E_PRE} {v}", f"420 btn {ENV}", f"430 enc {K4} -25", f"440 btn {FX}", f"450 enc {K4} -50",
+                             f"1000 keys {A1}", "9000 keys 0"], 16000)
+        ref = rms(seg(a, 7, 8))
+        tl.append(next((t for t in np.arange(0, 7, 0.1) if rms(seg(a, 9 + t, 9.1 + t)) < ref / 100), 7.0))
+    check(tl[0] < 0.6 and 3.0 < tl[1] < 6.5, f"40 dB down after the keys: {tl[0]:.1f} s at FEEDBACK 0, {tl[1]:.1f} s at 100")
     check(r[0][0] < 0.15 and r[2][0] > 0.4 and r[1][0] < r[2][0],
           "one harmonic's share of the sound: " + ", ".join(f"{x * 100:.0f} % ({h:.0f} Hz)" for x, h in r) + " at FEEDBACK 0, 50, 100")
 

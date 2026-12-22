@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.3
+
+- **FEEDBACK** no longer stops with the chords: when they have gone, the howl goes on by itself and fades away evenly,
+  for about 2 seconds with a little FEEDBACK and about 5 with a lot. (0.0.2 on a real FM-1: LOAD 53 % at 4X.)
+
 ## 0.0.2
 
 After playing 0.0.1 on a real FM-1 (LOAD 44 %, FUZZ RATE 4X, no crackles).

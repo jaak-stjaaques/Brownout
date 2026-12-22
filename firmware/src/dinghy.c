@@ -311,6 +311,11 @@ static void sound_publish(void)
     sag_q12 = v[PR_SAG] * 4096 / 50;
     sub_q15 = v[PR_SUB] * 100;
     fb_q15 = v[PR_FEEDBACK] * v[PR_FEEDBACK] * 327 / 100;   /* (a curve: the howl comes in gradually) */
+    {   /* the howl's tail, after the chords: heard for ~2 s (FEEDBACK low) .. ~5 s (full); -60 dB after 3 .. 7.5 s */
+        uint32_t tail = 3000u + 4500u * v[PR_FEEDBACK] / 100u, i = 0;
+        while (i < 100u && time_ms[i] < tail) i++;
+        fb_tail_fall = (int32_t)fall_q24[i];
+    }
     static int16_t hall_was = -1;
     if (v[PR_HALL] != hall_was) {               /* (more HALL: more of it, and longer) */
         hall_was = v[PR_HALL];

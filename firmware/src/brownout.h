@@ -322,6 +322,11 @@ static struct {
 } fz;
 static int32_t in_lp, h3, sh_lp, ge, t1, t2, u_hp, u_lp, u_h90;
 static int32_t fb_low, fb_band, fb_sig, fb_bloom;   /* the FEEDBACK's band, and how far it has bloomed (Q23) */
+/* the howl's tail: when the chords are gone, it keeps howling by itself and fades evenly, 2 s (FEEDBACK low) .. 5 s
+ * (full) to -60 dB, from the level it had */
+static volatile int32_t fb_tail_fall = 16000000;   /* its fall a block (Q24; the main loop) */
+static int32_t tail_q30, tail_from, w_env, howl_env, howl_kept;   /* (howl_env: the howl's own level, in the band) */
+static uint8_t tail_on, tail_done;
 static int32_t sag_st, drift, brown_q30;
 static uint32_t drift_rnd = 0x9E3779B9u, hiss_rnd = 0x2545F491u;
 static uint32_t prev_hold;
@@ -575,8 +580,25 @@ static void brownout_block(int32_t *out, uint32_t frames)
 
         /* ---- FEEDBACK: its level (blooming over ~1.5 s while a chord sounds), its band on a harmonic of the newest */
         int32_t fbl = clampi(fb_q15 + (tgt == LT_FEEDBACK ? lfo : 0), 0, Q15);
-        if (sounding || top > 600) fb_bloom += ((Q15 << 8) - fb_bloom) >> 12; else fb_bloom -= fb_bloom >> 9;
-        int32_t fbg = mul15(mul15(fbl, fb_bloom >> 8), clampi(top * 2, 0, Q15));   /* (how loud the howl gets) */
+        uint8_t gone = !sounding && top < 300;
+        if (sounding) howl_kept = howl_env;      /* (how loud the howl was while the keys were down) */
+        if (!gone) tail_on = tail_done = 0;
+        else if (!tail_on && !tail_done && fbl > 0 && fb_bloom > (Q15 << 6)) {
+            tail_on = 1; tail_q30 = 1 << 30; tail_from = howl_kept > w_env ? howl_kept : w_env;
+        }
+        int32_t tgain = 4096;                   /* (Q12: what the fuzz's sound is turned to in the tail) */
+        if (tail_on) {
+            tail_q30 = (int32_t)(((int64_t)tail_q30 * fb_tail_fall) >> 24);
+            if (tail_q30 < 1 << 20) {           /* (-60 dB: the end; the loop let go) */
+                tail_on = 0; tail_done = 1; fb_band = fb_low = fb_sig = 0; fb_bloom = 0; tgain = 0;
+            } else {
+                int32_t target = (int32_t)(((int64_t)tail_from * tail_q30) >> 30);
+                tgain = clampi(target * 4096 / (w_env > 64 ? w_env : 64), 0, 65536);
+            }
+        } else if (tail_done) tgain = 0;
+        if (sounding || top > 600) fb_bloom += ((Q15 << 8) - fb_bloom) >> 12; else if (!tail_on) fb_bloom -= fb_bloom >> 9;
+        /* (how loud the howl gets: with the chords; in the tail it keeps itself going, whatever FEEDBACK is) */
+        int32_t fbg = tail_on ? mul15(fbl > 12000 ? fbl : 12000, fb_bloom >> 8) : mul15(mul15(fbl, fb_bloom >> 8), clampi(top * 2, 0, Q15));
         int32_t fcoef = 4000;
         if (newest >= 0) fcoef = clampi((int32_t)(pitch_inc(ch[newest].root + fb_harm) / 20861u), 300, 15000);
 
@@ -670,7 +692,14 @@ static void brownout_block(int32_t *out, uint32_t frames)
                 int32_t hp = w - fb_low - ((fb_band * 2458) >> 15);   /* (Q 13) */
                 fb_band = clampi(fb_band + ((fcoef * hp) >> 15), -400000, 400000);
                 int32_t u = (fb_band * 2458) >> 15;   /* (it always howls; FEEDBACK sets how loud: a soft ceiling) */
+                howl_env += ((u < 0 ? -u : u) - howl_env) >> 9;
                 fb_sig = (tab1k(tanh_tab, clampi(u * 2 + 32768, 0, 65535)) * fbg) >> 16;
+            }
+
+            {   /* (the tail: the fuzz's sound followed, and turned to fade evenly) */
+                int32_t aw = w < 0 ? -w : w;
+                w_env += (aw - w_env) >> 8;
+                if (tgain != 4096) w = (int32_t)(((int64_t)w * tgain) >> 12);
             }
 
             /* ---- BRIGHT, and the octave that went round the fuzz: it opens and closes with it */
