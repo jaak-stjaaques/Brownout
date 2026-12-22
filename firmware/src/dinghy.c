@@ -5,13 +5,14 @@
  *   HOME  BIAS (0.80 .. 8.00 V), FUZZ, AROUND (how much of the octave goes round the fuzz), BRIGHT
  *   EDIT  WAVE (sine .. saw, STRING), DETUNE, CHORD, OCTAVE
  *   ENV   ATTACK, DECAY, SUSTAIN, RELEASE
- *   FX    GRIND, SAG, SUB, ROOM
+ *   FX    GRIND, SAG, SUB, HALL
+ *   ARP   PATTERN, RATE, RING, FEEL (SWELL's picking). ARP again: on / off
+ *   SEQ   LENGTH, STEPS, RECORD (chords or notes), GATE. REC records it (SEL: a rest), PLAY plays it; SEQ held: cleared
  *   LFO   TARGET, RATE, DEPTH, SHAPE. LFO again: on / off
- *   GLO   KEY, SCALE, PURE, CONCERT (GLO again: MIDI CH, and how busy the chip is)
+ *   GLO   KEY, SCALE, PURE, CONCERT (GLO again: MIDI CH, TEMPO, and how busy the chip is)
  *   SEL   tap: HOLD (the chords go on; tap again to let them go). Hold it: BROWNOUT (the voltage collapses)
- *   SELECT  FALL, how long the collapse takes.  ALGORITHM  FLOOR, how far down it goes.  PRESETS the sounds.
- *   SAVE into a USER slot
- *   (ARP, SEQ, PLAY and REC do nothing yet.)
+ *   SELECT  FALL, how long the collapse takes.  ALGORITHM  FLOOR, how far down it goes.  PRESETS  FEEDBACK.
+ *   SAVE  tap: BROWNOUT starts with this sound (and the SEQ). Held: the starting sound
  *
  * The files: brownout.h (the sound; the audio interrupt), scale.h (the scales), this file (the keys, the chords, the
  * sounds, the pages). platform.c and the kit_*.h are Dinghy's. */
@@ -81,11 +82,11 @@ static void app_audio(int32_t *out, uint32_t frames)
  * How you play, not the sound: the key, the scale... SAVE keeps them with the MIDI settings. */
 #define LONG_MS 700u
 #define PUSH_MS 250u                            /* SEL held this long: BROWNOUT */
-#define SET_VER 1u
+#define SET_VER 2u
 static struct {
-    uint8_t ver, ch, key, scale, pure, pad0;
+    uint8_t ver, ch, key, scale, pure, tempo;
     int8_t octave, concert;                     /* OCT- / OCT+; CONCERT: the whole instrument, in cents */
-} set = {SET_VER, 0, 0, 2, 0, 0, 0, 0};
+} set = {SET_VER, 0, 0, 2, 0, 72, 0, 0};
 
 static char *put_num(char *p, int32_t v, int sign)
 {
@@ -162,9 +163,9 @@ static int32_t scale_near(int32_t step, int32_t want)   /* the step nearest to W
     }
     return best;
 }
-static uint32_t chord_notes(int32_t step, int32_t pitch[NNOTE], uint8_t *solid)   /* (the audio interrupt too) */
+static uint32_t chord_notes(int32_t step, uint32_t kind, int32_t pitch[NNOTE], uint8_t *solid)   /* (the audio interrupt too) */
 {
-    uint32_t c = chord_now % CHORDS;
+    uint32_t c = (kind == 0xFFu ? chord_now : kind) % CHORDS;
     *solid = chords[c].solid;
     int32_t was = step - 1;
     for (uint32_t i = 0; i < chords[c].n; i++) {
@@ -182,9 +183,10 @@ enum {
     PR_BIAS = 0, PR_FUZZ, PR_AROUND, PR_BRIGHT,
     PR_WAVE, PR_DETUNE, PR_CHORD, PR_OCTAVE,
     PR_ATK, PR_DEC, PR_SUS, PR_REL,
-    PR_GRIND, PR_SAG, PR_SUB, PR_ROOM,
+    PR_GRIND, PR_SAG, PR_SUB, PR_HALL,
     PR_LFO_TGT, PR_LFO_RATE, PR_LFO_DEPTH, PR_LFO_SHAPE, PR_LFO_ON,
-    PR_FALL, PR_FLOOR,
+    PR_FALL, PR_FLOOR, PR_FEEDBACK,
+    PR_PATTERN, PR_RATE, PR_RING, PR_FEEL, PR_ARP_ON,
     NPARAM
 };
 typedef struct { uint8_t lo, hi, step; } pdef_t;
@@ -195,7 +197,8 @@ static const pdef_t pdef[NPARAM] = {
     {0, 100, 2}, {0, 100, 2}, {0, 100, 2}, {0, 100, 2},
     {0, 100, 2}, {0, 100, 2}, {0, 100, 2}, {0, 100, 2},
     {0, LFO_TARGETS - 1, 1}, {0, 100, 2}, {0, 100, 2}, {0, LFO_SHAPES - 1, 1}, {0, 1, 1},
-    {0, 100, 2}, {0, 28, 1},
+    {0, 100, 2}, {0, 28, 1}, {0, 100, 2},
+    {0, PATTERNS - 1, 1}, {0, PICK_RATES - 1, 1}, {0, 100, 2}, {0, 100, 2}, {0, 1, 1},
 };
 /* BIAS: 0.80 .. 2.00 V by 0.05, then by 0.10 up to 8.00 */
 static int32_t bias_mv(uint8_t v) { return v <= 24u ? 800 + v * 50 : 2000 + (v - 24) * 100; }
@@ -204,84 +207,69 @@ static int32_t floor_mv(uint8_t v) { return 600 + v * 50; }
 
 typedef struct { uint8_t v[NPARAM]; uint8_t pad[32 - NPARAM]; } patch_t;
 static patch_t pat;
+/* the starting sound (0.0.1's MAINS; BRIGHT 78 is its old 60) */
 static const uint8_t defaults[NPARAM] = {
-    VOLT(250), 50, 47, 60,
+    VOLT(250), 50, 47, 78,
     55, 40, 6, 70,
     12, 50, 100, 62,
-    38, 50, 50, 35,
+    38, 50, 50, 30,
     LT_BIAS, 20, 30, LS_WALK, 0,
-    34, 5,
+    34, 5, 0,
+    0, 2, 60, 30, 0,
 };
 
-#define FACTORY 8u
-#define USERS 8u
-static const char *const factory_names[FACTORY] = {
-    "MAINS", "ONE VOLT", "FULL CURRENT", "DYING BATTERY", "MONOLITH", "LOOSE WIRE", "TRANSFORMER", "BURIED CABLE"
-};
-/* a factory sound: the defaults, then these settings changed (number, value; 0xFF ends it) */
-static const uint8_t factory_diff[FACTORY][32] = {
-    {0xFF},
-    {PR_BIAS, VOLT(110), 0xFF},
-    {PR_BIAS, VOLT(650), PR_CHORD, 2, PR_FUZZ, 60, PR_AROUND, 30, PR_SUB, 60, 0xFF},
-    {PR_BIAS, VOLT(130), PR_DEC, 100, PR_SUS, 0, PR_FUZZ, 90, PR_SAG, 60, PR_ROOM, 50, 0xFF},
-    {PR_BIAS, VOLT(450), PR_CHORD, 3, PR_WAVE, WAVE_STRING, PR_ATK, 74, PR_REL, 84, PR_SUB, 74, PR_BRIGHT, 36, PR_DETUNE, 48,
-     PR_ROOM, 60, 0xFF},
-    {PR_BIAS, VOLT(125), PR_LFO_ON, 1, PR_LFO_SHAPE, LS_RANDOM, PR_LFO_RATE, 58, PR_LFO_DEPTH, 40, PR_BRIGHT, 80, PR_CHORD, 5, 0xFF},
-    {PR_BIAS, VOLT(330), PR_WAVE, WAVE_STRING, PR_AROUND, 80, PR_OCTAVE, 84, PR_DETUNE, 30, PR_LFO_ON, 1, PR_LFO_TGT, LT_AROUND,
-     PR_LFO_DEPTH, 40, PR_LFO_RATE, 14, 0xFF},
-    {PR_BIAS, VOLT(170), PR_CHORD, 9, PR_WAVE, 20, PR_BRIGHT, 6, PR_AROUND, 10, PR_SUB, 80, PR_DETUNE, 56, PR_REL, 80, PR_ROOM, 70,
-     PR_FALL, 60, 0xFF},
-};
-
-static struct { uint32_t magic; patch_t user[USERS]; } store;
-#define PRESET_MAGIC 0x314E5742u                /* "BWN1" */
-#define PRESET_BLOB 0u
-static uint8_t preset, last_user = FACTORY;
-
-static void preset_name(uint8_t p, char *b)
+/* ---------------------------------------------------------------------------------------------- the SEQ
+ * Steps of chords or single notes, recorded one by one (REC, then the keys; SEL a rest). A step keeps its key, so a new
+ * KEY, SCALE or CHORD plays it in the new way. */
+enum { SK_CHORD, SK_NOTE, SK_REST };
+static const uint8_t seq_beats[] = {1, 2, 4, 8, 16};
+static const char *const seq_len_names[] = {"1 BEAT", "2 BEATS", "1 BAR", "2 BARS", "4 BARS"};
+#define SEQ_LENS (sizeof seq_beats)
+typedef struct { uint8_t note[SEQ_MAX], kind[SEQ_MAX], n, len, rec, gate; } seq_t;
+static seq_t seq = {{0}, {0}, 0, 2, SK_CHORD, 100};
+static uint8_t rec_on, rec_fresh;
+static void seq_record(uint8_t note, uint8_t kind)
 {
-    if (p < FACTORY) { put_str(b, factory_names[p]); return; }
-    put_str(b, "USER ");
-    b[5] = (char)('1' + p - FACTORY);
-    b[6] = 0;
+    if (rec_fresh) { seq.n = 0; rec_fresh = 0; }
+    if (seq.n < SEQ_MAX) { seq.note[seq.n] = note; seq.kind[seq.n] = kind; seq.n++; }
 }
-
-static int patch_ok(const patch_t *s)           /* a sound read from flash, checked value by value */
+static int seq_ok(const seq_t *q)
 {
-    for (uint32_t i = 0; i < NPARAM; i++) if (s->v[i] < pdef[i].lo || s->v[i] > pdef[i].hi) return 0;
+    if (q->n > SEQ_MAX || q->len >= SEQ_LENS || q->rec > SK_NOTE || q->gate < 10u || q->gate > 100u) return 0;
+    for (uint32_t i = 0; i < q->n; i++) if (q->kind[i] > SK_REST || q->note[i] > 127u) return 0;
     return 1;
 }
 
-static void factory_patch(uint8_t i, patch_t *p)
+/* ---------------------------------------------------------------------------------------------- SAVE
+ * One sound: SAVE keeps it, with the SEQ and the GLO settings, and BROWNOUT starts with it. Held: the starting sound. */
+static struct { uint32_t magic; patch_t pat; seq_t seq; } store;
+#define BWN_MAGIC 0x324E5742u                 /* "BWN2" */
+#define BWN_BLOB 0u
+static int patch_ok(const patch_t *q)           /* a sound read from flash, checked value by value */
 {
-    for (uint32_t k = 0; k < sizeof p->pad; k++) p->pad[k] = 0;
-    for (uint32_t k = 0; k < NPARAM; k++) p->v[k] = defaults[k];
-    const uint8_t *d = factory_diff[i % FACTORY];
-    for (uint32_t k = 0; k + 1u < sizeof factory_diff[0] && d[k] != 0xFF; k += 2)
-        if (d[k] < NPARAM) p->v[d[k]] = d[k + 1];
+    for (uint32_t i = 0; i < NPARAM; i++) if (q->v[i] < pdef[i].lo || q->v[i] > pdef[i].hi) return 0;
+    return 1;
 }
-
-static void preset_load(uint8_t p)
+static void starting_sound(void)
 {
-    if (p >= FACTORY + USERS) p = 0;
-    preset = p;
-    patch_t next;
-    if (p < FACTORY) factory_patch(p, &next);
-    else { next = store.user[p - FACTORY]; if (!patch_ok(&next)) factory_patch(p % FACTORY, &next); }
-    pat = next;
-    if (p >= FACTORY) last_user = p;
+    for (uint32_t k = 0; k < sizeof pat.pad; k++) pat.pad[k] = 0;
+    for (uint32_t k = 0; k < NPARAM; k++) pat.v[k] = defaults[k];
 }
-
-static void presets_init(void)
+static void store_load(void)
 {
-    if (blob_load(PRESET_BLOB, &store, sizeof store) < 0 || store.magic != PRESET_MAGIC) {
-        store.magic = PRESET_MAGIC;
-        for (uint32_t i = 0; i < USERS; i++) factory_patch((uint8_t)i, &store.user[i]);
-    }
-    for (uint32_t i = 0; i < USERS; i++) if (!patch_ok(&store.user[i])) factory_patch((uint8_t)i, &store.user[i]);
+    starting_sound();
+    if (blob_load(BWN_BLOB, &store, sizeof store) < 0 || store.magic != BWN_MAGIC) return;
+    if (patch_ok(&store.pat)) pat = store.pat;
+    if (seq_ok(&store.seq)) seq = store.seq;
 }
-
-static void midi_program(uint32_t p) { preset_load((uint8_t)(p % (FACTORY + USERS))); }
+static int store_save(void)
+{
+    store.magic = BWN_MAGIC;
+    store.pat = pat;
+    store.seq = seq;
+    return blob_save(BWN_BLOB, &store, sizeof store) >= 0;
+}
+static void midi_program(uint32_t p) { (void)p; }
 
 static void glo_key(uint8_t note)               /* a key on the GLO page: the new KEY; everything moves with it */
 {
@@ -290,6 +278,8 @@ static void glo_key(uint8_t note)               /* a key on the GLO page: the ne
 }
 
 /* ------------------------------------------------------------------------------------- the derived settings */
+static int32_t note_step(int32_t note) { return scale_note_step(note); }   /* a key -> the nearest step of the scale */
+static uint32_t bpm_now(void) { uint32_t b = (clock_bpm10() + 5u) / 10u; return b < 30u ? 30u : b > 300u ? 300u : b; }
 static uint32_t blocks_of(uint32_t ms) { uint32_t b = ms * 2756u / 1000u; return b ? b : 1u; }
 static uint32_t lfo_mhz(void)                   /* 0.02 .. 10 Hz, in thousandths */
 {
@@ -319,8 +309,28 @@ static void sound_publish(void)
     grind_q15 = v[PR_GRIND] * 32767 / 100;
     drive_q12 = 6554 + (v[PR_GRIND] > 38u ? (v[PR_GRIND] - 38) * 160 : 0);
     sag_q12 = v[PR_SAG] * 4096 / 50;
-    sub_q15 = v[PR_SUB] * 26214 / 50;
-    room_q15 = v[PR_ROOM] * 7209 / 35;
+    sub_q15 = v[PR_SUB] * 100;
+    fb_q15 = v[PR_FEEDBACK] * v[PR_FEEDBACK] * 327 / 100;   /* (a curve: the howl comes in gradually) */
+    static int16_t hall_was = -1;
+    if (v[PR_HALL] != hall_was) {               /* (more HALL: more of it, and longer) */
+        hall_was = v[PR_HALL];
+        hall_configure(v[PR_HALL] != 0, (uint8_t)(62u + v[PR_HALL] * 38u / 100u), 60, (uint8_t)(v[PR_HALL] * 80u / 100u));
+    }
+    arp_on = v[PR_ARP_ON];
+    arp_pattern = v[PR_PATTERN];
+    arp_rate = v[PR_RATE];
+    arp_step_frames = 110250u * pick_div[v[PR_RATE] % PICK_RATES] / bpm_now();
+    ring_fall = (int32_t)fall_q24[v[PR_RING]];
+    feel_q8 = v[PR_FEEL] * 256u / 100u;
+    /* the SEQ, for the interrupt: each step's scale step and kind */
+    for (uint32_t i = 0; i < SEQ_MAX; i++) {
+        uint8_t k = i < seq.n ? seq.kind[i] : SK_REST;
+        seq_stepv[i] = (int16_t)(k == SK_REST ? 0 : note_step(seq.note[i]));
+        seq_kind[i] = k == SK_REST ? 0xFEu : k == SK_NOTE ? 0u : 0xFFu;
+    }
+    seq_per = 24u * seq_beats[seq.len % SEQ_LENS];
+    seq_gate = seq_per * seq.gate / 100u;
+    seq_n = seq.n;
     atk_step = (int32_t)((1u << 30) / blocks_of(time_ms[v[PR_ATK]]));
     dec_fall = (int32_t)fall_q24[v[PR_DEC]];
     sus_q15 = v[PR_SUS] * 32767 / 100;
@@ -335,9 +345,8 @@ static void sound_publish(void)
 }
 
 /* ---------------------------------------------------------------------------------------------- playing */
-static int32_t note_step(int32_t note) { return scale_note_step(note); }   /* a key -> the nearest step of the scale */
-static void note_send(uint8_t on, uint8_t note) { ev_send(on ? EV_ON : EV_OFF, note, on ? note_step(note) : 0); }
-static void all_off(void) { ev_send(EV_ALL_OFF, 0, 0); }
+static void note_send(uint8_t on, uint8_t note) { ev_send(on ? EV_ON : EV_OFF, note, on ? note_step(note) : 0, 0xFFu); }
+static void all_off(void) { ev_send(EV_ALL_OFF, 0, 0, 0); }
 static void play(uint8_t on, uint8_t note)
 {
     midi_send((on ? 0x90u : 0x80u) | midi_out_ch(), note, on ? 100u : 0u);
@@ -363,6 +372,7 @@ static void midi_cc(uint32_t n, uint32_t v)
     if (n == 21u) pat.v[PR_FUZZ] = (uint8_t)(v * 100u / 127u);
     if (n == 22u) pat.v[PR_AROUND] = (uint8_t)(v * 100u / 127u);
     if (n == 23u) pat.v[PR_BRIGHT] = (uint8_t)(v * 100u / 127u);
+    if (n == 24u) pat.v[PR_FEEDBACK] = (uint8_t)(v * 100u / 127u);
     if (n == 64u && (v >= 64u) != hold_on) hold_set(v >= 64u);                    /* the sustain pedal: HOLD */
     if (n == 80u) brown_on = v >= 64u;                                            /* CC 80: BROWNOUT */
 }
@@ -395,7 +405,7 @@ static void midi_cc(uint32_t n, uint32_t v)
 #define ROW_H 19u
 #define BOOT_LOGO_MS 1800u
 
-enum { P_HOME, P_FX, P_EDIT, P_ENV, P_LFO, P_GLO };
+enum { P_HOME, P_FX, P_EDIT, P_ENV, P_LFO, P_ARP, P_SEQ, P_GLO };
 static uint8_t glo_page2;
 
 static void ui_text(uint32_t x, uint32_t y, uint32_t width, const felucca_font_t *font, const char *text, uint16_t color, int align)
@@ -531,10 +541,14 @@ static void fmt_param(char *b, uint8_t id)
     case PR_CHORD: put_str(b, chords[v % CHORDS].name); return;
     case PR_ATK: fmt_ms(b, time_ms[v]); return;
     case PR_DEC: case PR_REL: fmt_ms(b, time_ms[v]); return;
-    case PR_OCTAVE: case PR_GRIND: case PR_SAG: case PR_SUB: case PR_ROOM: if (!v) put_str(b, "OFF"); else fmt(b, v, "%"); return;
+    case PR_OCTAVE: case PR_GRIND: case PR_SAG: case PR_SUB: case PR_HALL: case PR_FEEDBACK: if (!v) put_str(b, "OFF"); else fmt(b, v, "%"); return;
     case PR_LFO_TGT: put_str(b, lfo_target_names[v % LFO_TARGETS]); return;
     case PR_LFO_RATE: fmt_hz(b, lfo_mhz()); return;
     case PR_LFO_SHAPE: put_str(b, lfo_shape_names[v % LFO_SHAPES]); return;
+    case PR_PATTERN: put_str(b, patterns[v % PATTERNS].name); return;
+    case PR_RATE: put_str(b, pick_rate_names[v % PICK_RATES]); return;
+    case PR_RING: fmt_ms(b, time_ms[v]); return;
+    case PR_FEEL: if (!v) put_str(b, "MACHINE"); else fmt(b, v, "%"); return;
     default: fmt(b, v, "%"); return;
     }
 }
@@ -542,7 +556,8 @@ static const char *param_label(uint8_t id)
 {
     static const char *const labels[NPARAM] = {
         "BIAS", "FUZZ", "AROUND", "BRIGHT", "WAVE", "DETUNE", "CHORD", "OCTAVE", "ATTACK", "DECAY", "SUSTAIN", "RELEASE",
-        "GRIND", "SAG", "SUB", "ROOM", "TARGET", "RATE", "DEPTH", "SHAPE", "LFO", "FALL", "FLOOR",
+        "GRIND", "SAG", "SUB", "HALL", "TARGET", "RATE", "DEPTH", "SHAPE", "LFO", "FALL", "FLOOR", "FEEDBACK",
+        "PATTERN", "RATE", "RING", "FEEL", "ARP",
     };
     return id < NPARAM ? labels[id] : "";
 }
@@ -550,24 +565,28 @@ static uint32_t sound_notes(int32_t p[NNOTE], uint8_t *solid)   /* the newest ch
 {
     int32_t k = newest_pub;
     int32_t step = k >= 0 ? ch[k].step : note_step(36);
-    return chord_notes(step, p, solid);
+    return chord_notes(step, k >= 0 ? ch[k].kind : 0xFFu, p, solid);
 }
 
-/* --- the SOUND LINE, on every page: the sound's name, HOLD or BROWNOUT, the chords sounding, the output level */
+/* --- the SOUND LINE, on every page: FEEDBACK, the ARP, the SEQ, HOLD or BROWNOUT, the chords sounding, the level */
 static void draw_sound_line(void)
 {
-    char b[32];
+    char b[40], *q = b;
+    *q = 0;
+    if (pat.v[PR_FEEDBACK]) q = put_str(put_num(put_str(q, "FB "), pat.v[PR_FEEDBACK], 0), "%  ");
+    if (pat.v[PR_ARP_ON]) q = put_str(q, "ARP  ");
+    if (rec_on) q = put_str(q, "REC  "); else if (clk_run && seq.n) q = put_str(q, "SEQ  ");
+    if (q > b && q[-1] == ' ') { q[-2] = 0; }
     cv_begin(UI_WIDTH, 16, C_BG);
     int32_t dots = (int32_t)UI_WIDTH - 52 - (int32_t)NCH * 7;
     for (uint32_t i = 0; i < NCH; i++) cv_disc(dots + 3 + (int32_t)i * 7, 8, 2, chord_pub[i] >= 0 ? C_HOT : C_RULE);
     const char *tag = brown_pub > 1000 ? "BROWNOUT" : hold_on ? "HOLD" : 0;
     uint16_t tc = brown_pub > 1000 ? C_HOT : C_AMBER;
-    preset_name(preset, b);
     int32_t room = dots - 6;
     if (tag && text_w(&UI_SMALL, b) + 8 + text_w(&UI_SMALL, tag) > room) cv_text(0, 1, &UI_SMALL, tag, tc, C_BG);
     else {
-        int32_t x = cv_text(0, 1, &UI_SMALL, b, C_INK, C_BG);
-        if (tag) cv_text(x + 8, 1, &UI_SMALL, tag, tc, C_BG);
+        int32_t x = b[0] ? cv_text(0, 1, &UI_SMALL, b, C_INK, C_BG) + 10 : 0;
+        if (tag) cv_text(x, 1, &UI_SMALL, tag, tc, C_BG);
     }
     int32_t w = 44, x0 = (int32_t)UI_WIDTH - w, lv = clampi(out_lev_pub * w / 20000, 0, w);
     cv_rect(x0, 6, w, 5, C_GRAPH);
@@ -603,6 +622,10 @@ static void draw_home_pic(void)
     int32_t k = newest_pub;
     if (k >= 0 && chord_pub[k] >= 0) { char *p = put_note(b, chord_pub[k]); *p++ = ' '; put_str(p, chords[pat.v[PR_CHORD] % CHORDS].name); cv_text(7, 48, &UI_SMALL, b, C_INK, C_BG); }
     else cv_text(7, 48, &UI_SMALL, "PLAY A KEY", C_INK_DIM, C_BG);
+    if (pat.v[PR_FEEDBACK]) {
+        put_num(put_str(b, "FEEDBACK "), pat.v[PR_FEEDBACK], 0);
+        cv_text(224 - 8 - text_w(&UI_SMALL, b), 48, &UI_SMALL, b, C_AMBER, C_BG);
+    }
     /* the scope: from an upward crossing, so it stands still */
     int32_t x0 = 92, W = 125, mid = 30, A = 28;
     cv_rect(x0, mid, W, 1, C_RULE);
@@ -680,12 +703,12 @@ static void draw_env_pic(void)
     cv_blit(UI_LEFT, PIC_Y);
 }
 
-/* --- FX: GRIND's bend, the SAG (how far under BIAS the voltage is now), the SUB, the ROOM */
+/* --- FX: GRIND's bend, the SAG (how far under BIAS the voltage is now), the SUB, the HALL */
 static void draw_fx_pic(void)
 {
     cv_begin(UI_WIDTH, PIC_H, C_BG);
     int32_t pw = 47, gap = 7, top = 14, H = PIC_H - top - 2;
-    static const char *const nm[4] = {"GRIND", "SAG", "SUB", "ROOM"};
+    static const char *const nm[4] = {"GRIND", "SAG", "SUB", "HALL"};
     for (int32_t k = 0; k < 4; k++) {
         int32_t x = k * (pw + gap);
         uint8_t on = pat.v[PR_GRIND + k] != 0;
@@ -713,9 +736,9 @@ static void draw_fx_pic(void)
         int32_t y = top + H / 2 - sinq((uint32_t)i * (0xFFFFFFFFu / (uint32_t)(pw - 5))) * a / 32768;
         cv_rect(x + 2 + i, y - 1, 1, 3, pat.v[PR_SUB] ? C_HOT : C_INK_DIM);
     }
-    /* ROOM: its echoes, falling away */
+    /* HALL: its echoes, falling away */
     x = 3 * (pw + gap);
-    h = pat.v[PR_ROOM] * (H - 6) / 100;
+    h = pat.v[PR_HALL] * (H - 6) / 100;
     for (int32_t i = 0; i < 9 && h > 0; i++) { cv_rect(x + 3 + i * 5, top + H - 2 - h, 2, h, i ? C_AMBER : C_INK); h = h * 3 / 4; }
     cv_blit(UI_LEFT, PIC_Y);
 }
@@ -780,13 +803,80 @@ static void draw_glo_pic(void)
     cv_blit(UI_LEFT, PIC_Y);
 }
 
+/* --- ARP: the six strings, the pattern on them; the thumb's strings red (into the fuzz), the fingers' amber */
+static void draw_arp_pic(void)
+{
+    static uint32_t seen[STRINGS], at[STRINGS];
+    uint32_t now = fm1_ms;
+    for (uint32_t i = 0; i < STRINGS; i++) if (pick_flash[i] != seen[i]) { seen[i] = pick_flash[i]; at[i] = now; }
+    cv_begin(UI_WIDTH, PIC_H, C_BG);
+    uint32_t pi = pat.v[PR_PATTERN] % PATTERNS, len = patterns[pi].len;
+    int32_t gap = 8, top = 5, colw = ((int32_t)UI_WIDTH - 40) / (int32_t)len;
+    uint8_t on = pat.v[PR_ARP_ON];
+    for (uint32_t row = 0; row < STRINGS; row++) {
+        uint32_t st = STRINGS - 1u - row;
+        int32_t y = top + (int32_t)row * gap;
+        uint8_t hot = on && now - at[st] < 140u;
+        cv_rect(14, y, (int32_t)UI_WIDTH - 54, 1, hot ? C_INK : C_RULE);
+        cv_rect(4, y - 1, 5, 3, st < 3u ? C_HOT_DIM : C_AMBER);   /* (the thumb's strings red, the fingers' amber) */
+        if (pi == PAT_WANDER) continue;
+        for (uint32_t k = 0; k < len; k++) {
+            if (!(patterns[pi].step[k] >> st & 1u)) continue;
+            uint8_t cur = on && arp_pos_pub == k;
+            cv_disc(22 + (int32_t)k * colw, y, cur ? 3 : 2, cur ? C_INK : st < 3u ? C_HOT : C_AMBER);
+        }
+    }
+    cv_text(0, top + 6 * gap - 1, &UI_SMALL, on ? "THUMB: FUZZ   FINGERS: OCTAVE" : "ARP: START PICKING", on ? C_OFF : C_AMBER, C_BG);
+    cv_blit(UI_LEFT, PIC_Y);
+}
+
+/* --- SEQ: a box a step: its note, and a chord's name (or a dot for one note) */
+static void draw_seq_pic(void)
+{
+    cv_begin(UI_WIDTH, PIC_H, C_BG);
+    if (!seq.n) {
+        cv_text(0, 8, &UI_SMALL, rec_on ? "PLAY THE KEYS, ONE BY ONE" : "EMPTY. REC, THEN PLAY KEYS", rec_on ? C_AMBER : C_OFF, C_BG);
+        cv_text(0, 26, &UI_SMALL, "SEL: A REST    HOLD SEQ: CLEAR", C_OFF, C_BG);
+    }
+    int32_t w = ((int32_t)UI_WIDTH - 3 * 3) / 4, h = 14;
+    for (uint32_t i = 0; i < seq.n; i++) {
+        int32_t x = (int32_t)(i % 4u) * (w + 3), y = (int32_t)(i / 4u) * (h + 2);
+        uint8_t cur = (int32_t)i == seq_step_pub;
+        uint16_t bg = cur ? C_HOT_DIM : C_GRAPH;
+        cv_rect(x, y, w, h, bg);
+        if (cur) cv_rect(x, y + h - 1, w, 1, C_HOT);
+        char b[16];
+        if (seq.kind[i] == SK_REST) put_str(b, "-");
+        else {
+            int32_t p[NNOTE];
+            uint8_t solid;
+            chord_notes(note_step(seq.note[i]), 0, p, &solid);
+            char *q = put_note(b, p[0]);
+            if (seq.kind[i] == SK_CHORD) put_str(q, "+"); else *q = 0;
+        }
+        cv_text(x + 3, y + 1, &UI_SMALL, b, seq.kind[i] == SK_CHORD ? C_INK : C_AMBER, bg);
+    }
+    cv_blit(UI_LEFT, PIC_Y);
+}
+static void draw_seq_rows(void)
+{
+    char v[16];
+    ui_row(0, "LENGTH", seq_len_names[seq.len % SEQ_LENS], C_HOT);
+    fmt(v, seq.n, seq.n == 1u ? " STEP" : " STEPS");
+    ui_row(1, "STEPS", seq.n ? v : "EMPTY", C_HOT);
+    ui_row(2, "RECORD", seq.rec == SK_NOTE ? "NOTES" : "CHORDS", C_AMBER);
+    if (seq.gate >= 100u) put_str(v, "TIED"); else fmt(v, seq.gate, "%");
+    ui_row(3, "GATE", v, C_HOT);
+}
+
 static void draw_glo_rows(void)
 {
     char v[24];
     if (glo_page2) {
         if (set.ch) fmt(v, set.ch, "");
         ui_row(0, "MIDI CH", set.ch ? v : "OMNI", C_INK);
-        ui_row(1, "", "", C_INK);
+        fmt(v, (int32_t)bpm_now(), clk_ext() ? " MIDI" : " BPM");
+        ui_row(1, "TEMPO", v, C_INK);
         fmt(v, (int32_t)load_pub, "%");
         ui_row(2, "LOAD", v, load_pub > 80u ? C_HOT : C_INK);
         ui_row(3, "FUZZ RATE", os_now == 4u ? "4X" : nch_now == NCH ? "2X" : "2X, 2 CHORDS", os_now == 4u ? C_INK : C_AMBER);
@@ -827,6 +917,7 @@ static int8_t knob_param(uint8_t page, uint32_t k)   /* the setting a knob turns
     case P_EDIT: return (int8_t)(PR_WAVE + k);
     case P_ENV: return (int8_t)(PR_ATK + k);
     case P_LFO: return (int8_t)(PR_LFO_TGT + k);
+    case P_ARP: return (int8_t)(PR_PATTERN + k);
     default: return -1;
     }
 }
@@ -836,8 +927,16 @@ static void edit_page(uint8_t page, const int32_t s[4])
         if (!s[k]) continue;
         int8_t id = knob_param(page, k);
         if (id >= 0) { param_turn((uint8_t)id, s[k]); continue; }
+        if (page == P_SEQ) {
+            if (k == 0) seq.len = (uint8_t)step_clamp(seq.len, s[k], 0, SEQ_LENS - 1);
+            if (k == 1) seq.n = (uint8_t)step_clamp(seq.n, s[k], seq.n ? 1 : 0, seq.n);   /* (it only trims) */
+            if (k == 2) seq.rec = s[k] > 0 ? SK_NOTE : SK_CHORD;
+            if (k == 3) seq.gate = (uint8_t)step_clamp(seq.gate, s[k] * 5, 10, 100);
+            continue;
+        }
         if (glo_page2) {
             if (k == 0) { set.ch = (uint8_t)step_clamp(set.ch, s[k], 0, 16); midi_ch = set.ch; }
+            if (k == 1) { set.tempo = (uint8_t)step_clamp(set.tempo, s[k], 40, 240); clk_tempo = set.tempo; }
         } else {
             if (k == 0) set.key = (uint8_t)((set.key + 120 + s[k]) % 12);
             if (k == 1) set.scale = (uint8_t)(((int32_t)set.scale + (int32_t)SCALE_COUNT * 4 + s[k]) % (int32_t)SCALE_COUNT);
@@ -855,6 +954,8 @@ static uint8_t button_page(uint32_t button)
     case BTN_EDIT: return P_EDIT;
     case BTN_ENV: return P_ENV;
     case BTN_LFO: return P_LFO;
+    case BTN_ARP: return P_ARP;
+    case BTN_SEQ: return P_SEQ;
     case BTN_GLO: return P_GLO;
     default: return 0xFF;
     }
@@ -867,6 +968,8 @@ static const char *page_title(uint8_t page)
     case P_EDIT: return "EDIT";
     case P_ENV: return "ENV";
     case P_LFO: return pat.v[PR_LFO_ON] ? "LFO  ON" : "LFO  OFF";
+    case P_ARP: return pat.v[PR_ARP_ON] ? "ARP  ON" : "ARP  OFF";
+    case P_SEQ: return rec_on ? "SEQ  REC" : clk_run ? "SEQ  PLAY" : "SEQ";
     default: return glo_page2 ? "GLO  2" : "GLO";
     }
 }
@@ -878,6 +981,8 @@ static void draw_footer(uint8_t page)
     case P_EDIT: ui_footer("WAVE: SINE .. SAW, STRING", C_OFF); break;
     case P_ENV: ui_footer("THE ENVELOPE FEEDS THE FUZZ", C_OFF); break;
     case P_LFO: ui_footer("LFO: ON / OFF", C_OFF); break;
+    case P_ARP: ui_footer("ARP: ON / OFF", C_OFF); break;
+    case P_SEQ: ui_footer(rec_on ? "REC: DONE   SEL: A REST" : seq.n ? "PLAY: PLAY IT   REC: AGAIN" : "REC: RECORD STEPS", rec_on ? C_AMBER : C_OFF); break;
     default: ui_footer(glo_page2 ? "GLO: KEY AND SCALE" : "KEYS: THE KEY  GLO: PAGE 2", C_OFF); break;
     }
 }
@@ -896,6 +1001,8 @@ static uint32_t page_state(uint8_t page)
     case P_FX: MIX(volt_pub / 20); break;
     case P_EDIT: MIX(age_ctr); if (pat.v[PR_WAVE] == WAVE_STRING) MIX(fm1_ms / 100u); break;
     case P_LFO: MIX(lfo_ph_pub >> 25); MIX(lfo_now_pub >> 10); break;
+    case P_ARP: MIX(arp_pos_pub); for (uint32_t i = 0; i < STRINGS; i++) MIX(pick_flash[i]); MIX(fm1_ms / 50u); break;
+    case P_SEQ: MIX(seq.n); MIX(seq_step_pub); MIX(rec_on); for (uint32_t i = 0; i < seq.n; i++) { MIX(seq.note[i]); MIX(seq.kind[i]); } break;
     default: break;
     }
     return h;
@@ -905,7 +1012,8 @@ static uint32_t row_state(uint8_t page)
     uint32_t h = 2166136261u;
     MIX(glo_page2); MIX(set.key); MIX(set.concert); MIX(set.pure);
     for (uint32_t i = 0; i < NPARAM; i++) MIX(pat.v[i]);
-    if (page == P_GLO) { MIX(set.scale); MIX(set.ch); if (glo_page2) { MIX(load_pub); MIX(os_now); MIX(nch_now); } }
+    if (page == P_GLO) { MIX(set.scale); MIX(set.ch); if (glo_page2) { MIX(load_pub); MIX(os_now); MIX(nch_now); MIX(bpm_now()); MIX(clk_ext()); } }
+    if (page == P_SEQ) { MIX(seq.len); MIX(seq.n); MIX(seq.rec); MIX(seq.gate); }
     return h;
 }
 #undef MIX
@@ -919,12 +1027,14 @@ static void draw_page(uint8_t page, uint8_t whole)
     case P_EDIT: draw_edit_pic(); break;
     case P_ENV: draw_env_pic(); break;
     case P_LFO: draw_lfo_pic(); break;
+    case P_ARP: draw_arp_pic(); break;
+    case P_SEQ: draw_seq_pic(); if (whole) draw_seq_rows(); return;
     default: draw_glo_pic(); if (whole) draw_glo_rows(); return;
     }
     if (!whole || base < 0) return;
     for (uint32_t k = 0; k < 4u; k++) {
         uint8_t id = (uint8_t)(base + (int8_t)k);
-        param_row(k, id, id == PR_AROUND || id == PR_OCTAVE || id == PR_ROOM ? C_AMBER : page == P_LFO ? C_INK : C_HOT);
+        param_row(k, id, id == PR_AROUND || id == PR_OCTAVE || id == PR_HALL ? C_AMBER : page == P_LFO || page == P_ARP ? C_INK : C_HOT);
     }
 }
 
@@ -936,7 +1046,7 @@ static void app_idle(void) { if (idle_ok) midi_poll(1); }
 static void app_main(void)
 {
     uint32_t held_since[NBTN] = {0}, was_on_page = 0;
-    uint8_t page = P_HOME, drawn_page = 0xFF, sel_browned = 0;
+    uint8_t page = P_HOME, drawn_page = 0xFF, sel_browned = 0, long_done = 0;
     uint32_t prev_keys = 0, drawn_state = 0, drawn_rows = 0, drawn_footer = ~0u, title_state = ~0u, drawn_line = ~0u;
     uint8_t key_note[27] = {0};                 /* (the note each key started: OCT may move while it is down) */
     static char msg[48];
@@ -945,8 +1055,10 @@ static void app_main(void)
 #endif
 
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
-        set.ver = SET_VER; set.ch = 0; set.key = 0; set.scale = 2; set.pure = 0; set.octave = 0; set.concert = 0;
+        set.ver = SET_VER; set.ch = 0; set.key = 0; set.scale = 2; set.pure = 0; set.octave = 0; set.concert = 0; set.tempo = 72;
     }
+    if (set.tempo < 40u || set.tempo > 240u) set.tempo = 72;
+    clk_tempo = set.tempo;
     if (set.ch > 16u) set.ch = 0;
     if (set.key > 11u) set.key = 0;
     if (set.scale >= SCALE_COUNT) set.scale = 2;
@@ -954,8 +1066,7 @@ static void app_main(void)
     if (set.concert < -50 || set.concert > 50) set.concert = 0;
     set.pure &= 1u;
     midi_ch = set.ch;
-    presets_init();
-    preset_load(0);
+    store_load();
     sound_publish();
     scale_apply();
 
@@ -987,7 +1098,19 @@ static void app_main(void)
                     say(msg);
                 }
                 if (i == BTN_SEL) sel_browned = 0;
-                if (i == BTN_ARP || i == BTN_SEQ || i == BTN_PLAY || i == BTN_REC) say("NOT IN THIS VERSION YET");
+                if (i == BTN_SEQ || i == BTN_SAVE) long_done &= (uint8_t)~(i == BTN_SEQ ? 1u : 2u);
+            }
+            /* SEQ held on its page: cleared. SAVE held: the starting sound */
+            if (i == BTN_SEQ && (held_b & bit) && !(long_done & 1u) && page == P_SEQ && (was_on_page & bit) && now - held_since[i] >= LONG_MS) {
+                long_done |= 1u;
+                seq.n = 0;
+                rec_on = 0;
+                say("SEQ CLEARED");
+            }
+            if (i == BTN_SAVE && (held_b & bit) && !(long_done & 2u) && now - held_since[i] >= LONG_MS) {
+                long_done |= 2u;
+                starting_sound();
+                say("THE STARTING SOUND (SAVE: KEEP IT)");
             }
             /* SEL held: BROWNOUT, for as long as it is held */
             if (i == BTN_SEL && (held_b & bit) && now - held_since[i] >= PUSH_MS) {
@@ -998,36 +1121,37 @@ static void app_main(void)
             if (rel & bit) {
                 if (i == BTN_GLO && (was_on_page & bit)) glo_page2 = !glo_page2;
                 if (i == BTN_LFO && (was_on_page & bit)) { pat.v[PR_LFO_ON] = !pat.v[PR_LFO_ON]; say(pat.v[PR_LFO_ON] ? "LFO ON" : "LFO OFF"); }
+                if (i == BTN_ARP && (was_on_page & bit)) { pat.v[PR_ARP_ON] = !pat.v[PR_ARP_ON]; say(pat.v[PR_ARP_ON] ? "ARP: PICKING" : "ARP OFF: WHOLE CHORDS"); }
+                if (i == BTN_PLAY) {
+                    clock_toggle();
+                    if (!seq.n) say("NO SEQ: REC IT ON SEQ");
+                }
+                if (i == BTN_REC) {
+                    rec_on = !rec_on;
+                    rec_fresh = rec_on;
+                    if (rec_on) page = P_SEQ;
+                    say(rec_on ? (seq.rec == SK_NOTE ? "REC: PLAY THE NOTES" : "REC: PLAY THE CHORDS") : "RECORDED");
+                }
                 if (i == BTN_SEL) {
                     if (sel_browned) { brown_on = 0; sel_browned = 0; say("THE POWER COMES BACK"); }
+                    else if (rec_on) { seq_record(0, SK_REST); say("A REST"); }
                     else hold_set(!hold_on);
+                }
+                if (i == BTN_SAVE && !(long_done & 2u)) {   /* SAVE: this sound, the SEQ and the settings, for the next power-on */
+                    int ok = store_save();
+                    settings_save(&set, sizeof set);
+                    say(ok ? "SAVED: BROWNOUT STARTS WITH THIS" : "COULD NOT SAVE");
                 }
             }
         }
-        if (b & (1u << BTN_SAVE)) {             /* SAVE: the sound into a USER slot, and the settings */
-            uint8_t slot = preset >= FACTORY ? preset : last_user;
-            store.user[slot - FACTORY] = pat;
-            store.magic = PRESET_MAGIC;
-            all_off();
-            int ok = blob_save(PRESET_BLOB, &store, sizeof store) >= 0;
-            settings_save(&set, sizeof set);
-            preset = last_user = slot;
-            char *p = put_str(msg, ok ? "SAVED TO " : "COULD NOT SAVE ");
-            preset_name(slot, p);
-            say(msg);
-        }
 
-        /* ---- encoders: SELECT: FALL; ALGORITHM: FLOOR; PRESETS a sound (what is held goes on in the new one) */
+        /* ---- encoders: SELECT: FALL; ALGORITHM: FLOOR; PRESETS: FEEDBACK */
         int32_t e = fm1_enc_take(ENC_SELECT);
         if (e) { param_turn(PR_FALL, e); fmt_param(put_str(msg, "BROWNOUT FALL "), PR_FALL); say(msg); }
         e = fm1_enc_take(ENC_ALGORITHM);
         if (e) { param_turn(PR_FLOOR, e); fmt_param(put_str(msg, "BROWNOUT FLOOR "), PR_FLOOR); say(msg); }
         e = fm1_enc_take(ENC_PRESETS);
-        if (e) {
-            preset_load((uint8_t)step_clamp(preset, e, 0, FACTORY + USERS - 1));
-            preset_name(preset, msg);
-            say(msg);
-        }
+        if (e) { param_turn(PR_FEEDBACK, e); fmt_param(put_str(msg, "FEEDBACK "), PR_FEEDBACK); say(msg); }
         int32_t steps[4];
         for (uint32_t k = 0; k < 4; k++) steps[k] = fm1_enc_take(ENC_KNOB1 + k);
         if (steps[0] || steps[1] || steps[2] || steps[3]) edit_page(page, steps);
@@ -1043,7 +1167,11 @@ static void app_main(void)
                     glo_key((uint8_t)note);
                     put_str(put_str(msg, "KEY "), pc_names[set.key % 12u]);
                     say(msg);
-                } else { key_note[k] = (uint8_t)note; play(1, (uint8_t)note); }
+                } else {
+                    key_note[k] = (uint8_t)note;
+                    play(1, (uint8_t)note);
+                    if (rec_on) seq_record((uint8_t)note, seq.rec);
+                }
             }
         }
 
@@ -1068,7 +1196,12 @@ static void app_main(void)
         fm1_led_key(BTN_LFO, page == P_LFO);
         fm1_led_key_glow(BTN_LFO, pat.v[PR_LFO_ON] && pat.v[PR_LFO_DEPTH]);
         fm1_led_key(BTN_GLO, page == P_GLO);
-        fm1_led_key(BTN_SAVE, message && message == msg && now - message_at < 1500u && preset >= FACTORY);
+        fm1_led_key(BTN_ARP, page == P_ARP);
+        fm1_led_key_glow(BTN_ARP, pat.v[PR_ARP_ON]);
+        fm1_led_key(BTN_SEQ, page == P_SEQ);
+        fm1_led_key_glow(BTN_SEQ, seq.n != 0);
+        fm1_led_key(BTN_PLAY, clk_run);
+        fm1_led_key(BTN_REC, rec_on && (now / 300u & 1u));
 
         /* ---- the screen */
         if (drawn_page == 0xFF && now - boot_started < BOOT_LOGO_MS && !b && !keys) continue;
@@ -1096,7 +1229,7 @@ static void app_main(void)
         }
         uint32_t vs = 0;
         for (uint32_t i = 0; i < NCH; i++) vs = vs << 1 | (chord_pub[i] >= 0);
-        uint32_t ls = (uint32_t)(out_lev_pub >> 9) ^ (uint32_t)preset << 12 ^ (uint32_t)hold_on << 17 ^ (uint32_t)(brown_pub > 1000) << 18 ^
+        uint32_t ls = (uint32_t)(out_lev_pub >> 9) ^ (uint32_t)pat.v[PR_FEEDBACK] << 9 ^ (uint32_t)pat.v[PR_ARP_ON] << 16 ^ (uint32_t)rec_on << 27 ^ (uint32_t)(clk_run && seq.n) << 28 ^ (uint32_t)hold_on << 17 ^ (uint32_t)(brown_pub > 1000) << 18 ^
                       vs << 19 ^ (uint32_t)(lim_pub < 30000) << 26;
         if (ls != drawn_line) { draw_sound_line(); drawn_line = ls; }
         uint32_t ps = page_state(page), rs = row_state(page);
@@ -1105,7 +1238,7 @@ static void app_main(void)
             drawn_state = ps;
             drawn_rows = rs;
         }
-        uint32_t fs = (uint32_t)(uintptr_t)message ^ message_at * 31u ^ (uint32_t)page << 3 ^ (uint32_t)glo_page2 << 13 ^ (uint32_t)hold_on << 14;
+        uint32_t fs = (uint32_t)(uintptr_t)message ^ message_at * 31u ^ (uint32_t)page << 3 ^ (uint32_t)glo_page2 << 13 ^ (uint32_t)hold_on << 14 ^ (uint32_t)rec_on << 15 ^ (uint32_t)(seq.n != 0) << 16;
         if (fs != drawn_footer) {
             if (message) ui_footer(message, C_INK); else draw_footer(page);
             drawn_footer = fs;

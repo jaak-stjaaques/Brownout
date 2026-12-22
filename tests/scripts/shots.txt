@@ -1,13 +1,14 @@
 # The screenshots of docs/screenshots and the hub card: tests/run_host.sh tests/scripts/shots.txt (BROWNOUT)
 # buttons: 0 OCT- 1 OCT+ 2 FX 3 SEL 4 ENV 5 LFO 6 EDIT 7 GLO 8 HOME 9 SAVE 10 ARP 11 SEQ 12 PLAY 13 REC
-# encoders: 0 SELECT 1 ALGORITHM 2..5 KNOB1..4 6 PRESETS
+# encoders: 0 SELECT 1 ALGORITHM 2..5 KNOB1..4 6 PRESETS (FEEDBACK)
 # keys: bit 0 = F1; A1 = bit 4
 900 shot
 1000 btn 7
 1050 keys 0x10
 1100 keys 0
 1200 btn 8
-1300 enc 6 1
+1300 enc 2 -24
+1320 enc 6 15
 1400 btn 3
 1500 keys 0x10
 2500 keys 0
@@ -15,8 +16,24 @@
 5100 btndown 3
 9000 shot
 9100 btnup 3
-9200 btn 8
-9300 enc 6 3
+9200 btn 3
+9300 btn 6
+9310 enc 2 20
+9315 enc 2 1
+9320 enc 4 -3
+9330 enc 3 4
+9400 btn 4
+9410 enc 2 31
+9420 enc 5 11
+9500 btn 2
+9510 enc 4 12
+9520 enc 5 15
+9600 btn 8
+9610 enc 2 20
+9620 enc 6 -15
+9700 btn 3
+9800 keys 0x10
+10500 keys 0
 11500 btn 6
 14000 shot
 14100 btn 4
@@ -24,10 +41,37 @@
 14600 btn 2
 15000 shot
 15100 btn 5
-15150 enc 6 1
+15110 btn 5
+15120 enc 2 0
+15130 enc 4 5
+15140 enc 5 -1
 17500 shot
-17600 btn 7
-19500 shot
-19600 btn 7
-19800 shot
-20000 end
+17600 btn 10
+17610 btn 10
+17620 enc 3 -1
+20000 shot
+20100 btn 3
+20200 btn 13
+20300 keys 0x10
+20400 keys 0
+20500 enc 4 1
+20600 keys 0x80
+20700 keys 0
+20800 btn 3
+20900 enc 4 -1
+21000 keys 0x800
+21100 keys 0
+21200 keys 0x200
+21300 keys 0
+21400 btn 13
+21500 btn 10
+21510 btn 10
+21600 btn 11
+21700 btn 12
+24300 shot
+24400 btn 12
+24500 btn 7
+26500 shot
+26600 btn 7
+26800 shot
+27000 end

@@ -15,7 +15,7 @@ int main(void)
                 for (int32_t note = 17; note < 79; note++) {
                     int32_t p[NNOTE], step = note_step(note);
                     uint8_t solid;
-                    uint32_t k = chord_notes(step, p, &solid);
+                    uint32_t k = chord_notes(step, 0xFFu, p, &solid);
                     n++;
                     if (solid > k || !solid || k > NNOTE || p[0] != scale_step_pitch(step)) bad++;
                     for (uint32_t i = 0; i < k; i++) {

@@ -14,9 +14,14 @@
   BROWNOUT  SEL held: the fuzz gives way over FALL; let go: it is back in half a second
   FOLDING   a high note through the fuzz: the false notes (aliasing) far under the real ones, at 4X and at 2X
   AROUND    more of the octave round the fuzz: the notes of the chord stand out more
-  ROOM      it goes on after the sound
+  HALL      it goes on after the sound, longer when turned up
   STRING    its harmonics move by themselves; SAW's do not
-  SOUNDS    every factory sound: LOUD, PEAK, DC
+  SUB       an octave under the chord, much louder at 100 than at 0
+  BRIGHT    darker at 0, brighter at 100
+  FEEDBACK  it howls on one harmonic, more with more FEEDBACK
+  ARP       it picks on the beat
+  SEQ       it plays its steps in turn: a chord, a single note, a rest
+  SAVE      held: the starting sound
   WORST     three chords, everything up
 The WAVs: build/host/check/."""
 import math
@@ -32,7 +37,7 @@ OUT = ROOT / "build/host/check"
 FS = 44100
 OCT_DN, OCT_UP, FX, SEL, ENV, LFO, EDIT, GLO, HOME, SAVE = range(10)
 E_SEL, E_ALG, K1, K2, K3, K4, E_PRE = range(7)
-FACTORY = ["MAINS", "ONE VOLT", "FULL CURRENT", "DYING BATTERY", "MONOLITH", "LOOSE WIRE", "TRANSFORMER", "BURIED CABLE"]
+ARP_B, SEQ_B, PLAY, REC = 10, 11, 12, 13
 A1 = 1 << 4
 fails = []
 
@@ -146,7 +151,8 @@ def fuzz_and_chords():
 
 def dying():
     print("DYING")
-    a = run("dying", [*KEY_A, f"400 enc {E_PRE} 3", f"1000 keys {A1}", "19000 keys 0"], 20000)
+    a = run("dying", [*KEY_A, f"400 enc {K1} {volt(1.3)}", f"410 enc {K2} 20", f"420 btn {ENV}", f"430 enc {K2} 25", f"440 enc {K3} -50",
+                      f"450 btn {FX}", f"460 enc {K2} 5", f"1000 keys {A1}", "19000 keys 0"], 20000)
     q = grit(seg(a, 1, 19))
     top = np.percentile(q[:100], 90)
     last = np.nonzero(q > top / 10)[0][-1] / 100
@@ -179,7 +185,7 @@ def brownout():
 def folding():
     print("FOLDING")
     lines = [f"100 btn {GLO}", f"120 enc {K2} -2", f"140 btn {EDIT}", f"150 enc {K1} 20", f"160 enc {K2} -50", f"170 enc {K3} -9",
-             f"180 enc {K4} -50", f"200 btn {HOME}", f"210 enc {K1} {volt(4.5)}", f"220 enc {K2} 25", f"230 btn {FX}", f"240 enc {K4} -50",
+             f"180 enc {K4} -50", f"200 btn {HOME}", f"210 enc {K1} {volt(4.5)}", f"220 enc {K2} 25", f"230 btn {FX}", f"240 enc {K4} -50", f"250 enc {K3} -25",
              "300 btn 1", "340 btn 1", f"1000 keys {1 << 22}", "7000 keys 0"]
     f0 = 440 * 2 ** ((29 + 24 + 22 - 69) / 12)
     r = {}
@@ -203,13 +209,13 @@ def around():
     check(share[1] > share[0] + 0.04, f"the chord's own notes: {share[0] * 100:.0f} % of the sound at AROUND 0, {share[1] * 100:.0f} % at 100")
 
 
-def room():
-    print("ROOM")
+def hall():
+    print("HALL")
     t = []
-    for d in (-50, 50):
-        a = run(f"room{d}", [*KEY_A, f"400 btn {ENV}", f"410 enc {K4} -50", f"430 btn {FX}", f"440 enc {K4} {d}", f"1000 keys {A1}", "2000 keys 0"], 3000)
-        t.append(float(np.mean(grit(seg(a, 2.06, 2.16)))))
-    check(t[1] > 5 * t[0] + 5, f"a tenth of a second after the sound: {t[0]:.0f} with ROOM off, {t[1]:.0f} with it full")
+    for d in (-15, 0, 35):
+        a = run(f"hall{d}", [*KEY_A, f"400 btn {ENV}", f"410 enc {K4} -50", f"430 btn {FX}", f"440 enc {K4} {d}", f"1000 keys {A1}", "2000 keys 0"], 4000)
+        t.append(rms(seg(a, 2.5, 3.0)))
+    check(t[0] < 2 and t[2] > 4 * t[1] > 4, f"half a second after the sound: {t[0]:.0f} (HALL off), {t[1]:.0f} (30), {t[2]:.0f} (100)")
 
 
 def string():
@@ -236,27 +242,93 @@ def measure(name, a, t0, t1):
     return ld
 
 
-def sounds():
-    print("SOUNDS")
-    lv = []
-    for i, name in enumerate(FACTORY):
-        a = run(f"sound{i}", [*KEY_A, f"400 enc {E_PRE} {i}", "1000 keys 0x10", "5000 keys 0x200", "7000 keys 0x800", "9000 keys 0x10", "12000 keys 0"], 15000)
-        lv.append(measure(name, a, 1.0, 12.0))
-    check(max(lv) / min(lv) < 4, f"as loud as each other within 12 dB ({20 * math.log10(max(lv) / min(lv)):.1f} dB apart)")
+def band(a, f0, f1, t0=3, t1=9):
+    s, f = spec(seg(a, t0, t1))
+    return 10 * math.log10(s[(f >= f0) & (f < f1)].sum() / s.sum())
+
+
+def sub_bright():
+    print("SUB, BRIGHT")
+    lo = [band(run(f"sub{v}", [*KEY_A, f"400 btn {FX}", f"410 enc {K3} {v}", f"420 btn {OCT_UP}", *HOLD10], 12000), 20, 100) for v in (-25, 25)]
+    check(lo[1] > lo[0] + 5, f"under 100 Hz: {lo[0]:.1f} dB of the sound at SUB 0, {lo[1]:.1f} dB at 100")
+    hi = [band(run(f"bright{v}", [*KEY_A, f"400 enc {K4} {v}", *HOLD10], 12000), 2000, 22050) for v in (-39, 11)]
+    check(hi[1] > hi[0] + 5, f"over 2 kHz: {hi[0]:.1f} dB at BRIGHT 0, {hi[1]:.1f} dB at 100")
+
+
+def feedback():
+    print("FEEDBACK")
+    r = []
+    for v in (0, 25, 50):
+        a = run(f"feedback{v}", [*KEY_A, f"400 enc {E_PRE} {v}", *HOLD10], 12000)
+        s, f = spec(seg(a, 4, 9))
+        q = (f > 150) & (f < 3000)
+        i = int(np.argmax(s * q))
+        r.append((float(s[max(0, i - 20):i + 20].sum() / s.sum()), f[i]))
+        measure(f"FEEDBACK {v * 2:3d}", a, 1, 10)
+    check(r[0][0] < 0.15 and r[2][0] > 0.4 and r[1][0] < r[2][0],
+          "one harmonic's share of the sound: " + ", ".join(f"{x * 100:.0f} % ({h:.0f} Hz)" for x, h in r) + " at FEEDBACK 0, 50, 100")
+
+
+def arp():
+    print("ARP")
+    a = run("arp", [*KEY_A, f"400 btn {ARP_B}", f"450 btn {ARP_B}", f"1000 keys {A1}", "9000 keys 0"], 10000)
+    x = seg(a, 0, 10)
+    f = np.fft.rfftfreq(len(x), 1 / FS)
+    h = np.fft.irfft(np.fft.rfft(x) * (f > 300), len(x))
+    e = np.sqrt((h[:len(h) // 441 * 441].reshape(-1, 441) ** 2).mean(1))[300:800]
+    F = np.abs(np.fft.rfft(e - e.mean()))
+    fr = np.fft.rfftfreq(len(e), 0.01)
+    peaks = [round(float(fr[k]), 2) for k in np.argsort(F[1:])[::-1][:3] + 1]
+    check(2.4 in peaks, f"1/8 at 72 BPM picks 2.40 times a second: the strongest rhythms {peaks} Hz")
+    measure("ARP", a, 1, 9)
+
+
+def seq_check():
+    print("SEQ")
+    s = [*KEY_A, f"300 btn {REC}", f"400 keys {A1}", "500 keys 0", f"600 btn {SEQ_B}", f"610 enc {K3} 1", f"700 keys {1 << 7}", "800 keys 0",
+         f"900 btn {SEL}", f"1000 enc {K3} -1", f"1100 keys {1 << 11}", "1200 keys 0", f"1300 btn {REC}", f"1400 btn {SEQ_B}", f"1410 enc {K1} -2",
+         f"2000 btn {PLAY}", f"12000 btn {PLAY}"]
+    a = run("seq", s, 13000)
+    beat = 60 / 72
+    lv, sub = [], []
+    for i in range(4):
+        x = seg(a, 2.2 + i * beat, 2.2 + i * beat + 0.5)
+        lv.append(rms(x))
+        S = np.abs(np.fft.rfft(x * np.hanning(len(x)), 1 << 17))
+        f = np.fft.rfftfreq(1 << 17, 1 / FS)
+        q = (f > 30) & (f < 50)
+        sub.append(float(f[q][np.argmax(S[q])]))
+    check(lv[2] < 0.1 * min(lv[0], lv[1], lv[3]) and abs(sub[1] - 32.7) < 2 and abs(sub[3] - 41.2) < 2,
+          f"steps' levels {[round(v) for v in lv]} (the third a rest); SUB under step 2 {sub[1]:.1f} Hz (C1), step 4 {sub[3]:.1f} Hz (E1)")
+    # a chord step has more notes than a single-note step
+    s0, f = spec(seg(a, 2.2, 2.7))
+    s1, _ = spec(seg(a, 2.2 + beat, 2.7 + beat))
+    def peaks(s):
+        q = (f > 100) & (f < 1000)
+        return int((s[q] > s[q].max() / 30).sum())
+    check(peaks(s0) > peaks(s1), f"strong partials 100 Hz .. 1 kHz: {peaks(s0)} in the chord step, {peaks(s1)} in the note")
+
+
+def save():
+    print("SAVE")
+    a = run("save", [*KEY_A, f"400 enc {K1} {volt(1.1)}", f"500 btndown {SAVE}", "1500 btnup 9", f"2000 keys {A1}", "9000 keys 0"], 10000)
+    n, _ = breaks(seg(a, 3, 9))
+    check(n == 0, f"SAVE held: back to the starting sound at 2.50 V (breaks {n} times)")
 
 
 def worst():
     print("WORST")
     a = run("worst", [f"100 enc {K1} 80", f"110 enc {K2} 50", f"120 enc {K3} 50", f"130 enc {K4} 50", f"200 btn {EDIT}", f"210 enc {K4} 50",
-                      f"220 enc {K1} 60", f"300 btn {FX}", f"310 enc {K1} 50", f"320 enc {K2} -50", f"330 enc {K3} 50", f"340 enc {K4} 50",
-                      f"400 btn {LFO}", f"410 btn {LFO}", f"420 enc {K3} 50", f"430 enc {K2} 40", "500 btn 8", "1000 keys 0x111",
+                      f"220 enc {K1} 60", f"300 btn {FX}", f"310 enc {K1} 50", f"320 enc {K2} -50", f"330 enc {K3} 50", f"340 enc {K4} 50", f"350 enc {E_PRE} 50",
+                      f"400 btn {LFO}", f"410 btn {LFO}", f"420 enc {K3} 50", f"430 enc {K2} 40", "500 btn 8", f"510 btn {ARP_B}", f"520 btn {ARP_B}", "1000 keys 0x111",
                       f"5000 btndown {SEL}", f"8000 btnup {SEL}", "9000 keys 0"], 12000)
     measure("EVERYTHING", a, 1.5, 9.0)
 
 
 build("dinghy")
 build("dinghy2x", "-DOS_START=2")
-for t in (pitch, silence, bias, fuzz_and_chords, dying, hold, brownout, folding, around, room, string, sounds, worst):
+for t in (pitch, silence, bias, fuzz_and_chords, dying, hold, brownout, folding, around, hall, string, sub_bright, feedback, arp, seq_check,
+          save, worst):
     t()
 print("\n" + ("ALL PASSED" if not fails else f"{len(fails)} FAILED"))
 sys.exit(1 if fails else 0)

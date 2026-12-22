@@ -14,6 +14,7 @@ complete source under the same licence too.
   **LOOPHEADS**, **BUOY**): the scales (`scale.h`), the IBM Plex Mono screen font (`ui_font.h`, `tools/gen_ui_font.py`),
   the text drawing over a colour in `gfx.c`, the page layout, HOLD, the LFO, the limiter, PURE, and the main loop's way of
   drawing only what changed.
+- From **SWELL**: the ARP's picking hand (its patterns, grid and FEEL) and the HALL (`hall.h`, `fx12.h`, from LOOPHEADS).
 - The boot screen is [a wave that tears as the voltage falls](assets/brownout-boot.png) (`assets/logo.png`), drawn by
   `tools/gen_boot_logo.py`; it replaces Dinghy's logo.
 

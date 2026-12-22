@@ -10,7 +10,7 @@ from PIL import Image
 
 root = Path(__file__).resolve().parent.parent
 host = root / "build/host"
-shots = {"boot": 900, "home": 4990, "brownout": 9000, "edit": 14000, "env": 14500, "fx": 15000, "lfo": 17500, "glo": 19500, "glo2": 19800}
+shots = {"boot": 900, "home": 4990, "brownout": 9000, "edit": 14000, "env": 14500, "fx": 15000, "lfo": 17500, "arp": 20000, "seq": 24300, "glo": 26500, "glo2": 26800}
 out = root / "docs/screenshots"
 out.mkdir(parents=True, exist_ok=True)
 for name, t in shots.items():
