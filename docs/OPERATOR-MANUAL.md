@@ -97,24 +97,39 @@ Beside it, the sound itself. Under it, the newest chord.
 **FEEDBACK** shows under the scope when it is on. It blooms over a second or two after a chord starts, on one harmonic of
 the newest chord (each new chord finds another). When the chords have gone, it goes on howling by itself and fades
 away later than they do: for about 2 seconds with a little FEEDBACK, for about 5 with a lot. Turned up, it keeps the fuzz open: at 1 V it
-breaks less.
+breaks less. Even at 100 the howl stays under the chords: about half of the sound.
 
 **A BROWNOUT**: hold SEL. The voltage falls from BIAS to FLOOR, over the time set with FALL, and the sound tears apart on
 the way. Let go at any point: it surges back in a third of a second.
 
 ## EDIT: the oscillators and the chord
 
-<p align="center"><img src="screenshots/edit.png" width="320" alt="EDIT page: a wave on the left; INTO THE FUZZ A1 E2 A2; THE OCTAVE A2 E3 A3 E4; WAVE STRING, DETUNE 48%, CHORD WIDE FIFTH, OCTAVE 70%"></p>
+<p align="center"><img src="screenshots/edit.png" width="320" alt="EDIT page: a wave between a saw and a square on the left; INTO THE FUZZ A1 E2 A2; THE OCTAVE A2 E3 A3 E4; WAVE SAW>SQR 48%, DETUNE 48%, CHORD WIDE FIFTH, OCTAVE 70%"></p>
 
 The picture shows the wave and what a key plays: in red, the notes that go **into the fuzz**; in amber, the notes of **the
 octave**.
 
 | Knob | | |
 | --- | --- | --- |
-| 1 | **WAVE** | **SINE** to **SAW**. One click past SAW: **STRING**, a sustained tone whose harmonics slowly swell and fade, each by itself. It never repeats. |
+| 1 | **WAVE** | **SINE**, **TRIANGLE**, **SAW**, **SQUARE**, **PULSE**, each turning smoothly into the next (below). One click past PULSE: **STRING**, a sustained tone whose harmonics slowly swell and fade, each by itself. It never repeats. |
 | 2 | **DETUNE** | How far apart each note's two oscillators are. Low: slow, heavy swells. High: a restless flutter. At a low BIAS this is how fast the sound breaks. |
 | 3 | **CHORD** | What a key plays (below). Turn it while a chord sounds and the chord changes. |
 | 4 | **OCTAVE** | How loud the octave layer is. **OFF**: only the fuzz. |
+
+**WAVE**, from left to right. The knob stops on each shape; in between, the readout says how far you are to the next one
+(**SAW>SQR 48%**), and past SQUARE how wide the pulse is (**PULSE 30%**).
+
+| | What it is | At a low BIAS |
+| --- | --- | --- |
+| **SINE** | No harmonics at all | Only its peaks get through: it spits |
+| **TRIANGLE** | A few, soft | The same, a little rougher |
+| **SAW** | All of them | Full and growling, the most solid |
+| **SQUARE** | Every other one, hollow | Fully through or fully cut: it chops |
+| **PULSE** | Thin and nasal, down to 10 % wide | Choked most of the time: thin bursts |
+
+SINE to TRIANGLE blends the two. TRIANGLE to SAW moves the peak to the end of the cycle. SAW to SQUARE adds a second saw,
+upside down, half a cycle later. SQUARE to PULSE narrows it. The octave layer keeps its own bright wave whatever WAVE is,
+so the chords stay clear.
 
 | CHORD | |
 | --- | --- |
@@ -152,16 +167,20 @@ There is no delay.
 
 ## LFO
 
-<p align="center"><img src="screenshots/lfo.png" width="320" alt="LFO page, ON: random steps with a red dot where it is now; TARGET BIAS, RATE 0.73 HZ, DEPTH 40%, SHAPE RANDOM"></p>
+<p align="center"><img src="screenshots/lfo.png" width="320" alt="LFO page, ON: random steps with a red dot where it is now; TARGET WAVE, RATE 0.06 HZ, DEPTH 40%, SHAPE RANDOM"></p>
 
 | Knob | | |
 | --- | --- | --- |
-| 1 | **TARGET** | **BIAS** (the voltage), **AROUND**, **BRIGHT**, **PITCH** (up to two semitones either way) or **FEEDBACK** |
+| 1 | **TARGET** | **BIAS** (the voltage), **AROUND**, **BRIGHT**, **PITCH** (up to two semitones either way), **FEEDBACK** or **WAVE** |
 | 2 | **RATE** | 0.02 to 10 Hz: up to 50 seconds a cycle |
 | 3 | **DEPTH** | How far |
 | 4 | **SHAPE** | SINE, TRIANGLE, SQUARE, RANDOM (steps) or WALK (it drifts) |
 
 Press LFO again to switch it on or off.
+
+On **WAVE**, the LFO sweeps the wave back and forth around where the WAVE knob is, through the same shapes (DEPTH 100:
+the whole row). The EDIT picture follows it. A slow LFO morphs smoothly; a fast one moves the wave in small steps, which
+through the fuzz sounds grainy. With WAVE on STRING it does nothing.
 
 ## ARP: finger picking
 

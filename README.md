@@ -5,7 +5,7 @@
   <img src="docs/screenshots/home.png" width="320" alt="HOME page: a red voltmeter at about 1 volt, the sound as a broken line beside it, A1 TRIAD; BIAS 1.10 V, FUZZ, AROUND, BRIGHT">
 </p>
 <p align="center">
-  <img src="docs/screenshots/edit.png" width="320" alt="EDIT page: the wave, the notes that go into the fuzz and the notes of the octave; WAVE STRING, DETUNE, CHORD WIDE FIFTH, OCTAVE">
+  <img src="docs/screenshots/edit.png" width="320" alt="EDIT page: the wave, the notes that go into the fuzz and the notes of the octave; WAVE SAW>SQR 48%, DETUNE, CHORD WIDE FIFTH, OCTAVE">
   <img src="docs/screenshots/fx.png" width="320" alt="FX page: four small pictures, GRIND's bend, the SAG, the SUB and the HALL">
 </p>
 
@@ -18,7 +18,8 @@ always open. Around **1 V** they break: only the peaks get through, and the soun
 
 - **BIAS**: 0.80 to 8.00 V, with a live voltmeter: it sags when you play and drifts a little by itself.
 - **One-finger chords**: ten kinds, from OCTAVES to CLUSTER, always in the scale. Up to three at once.
-- **WAVE**: sine to saw, then **STRING**, a tone whose harmonics slowly swell and fade.
+- **WAVE**: sine, triangle, saw, square and pulse, each turning smoothly into the next, then **STRING**, a tone whose
+  harmonics slowly swell and fade.
 - **AROUND**: an octave layer goes into the fuzz, round it, or both. Into it: thick, growling. Round it: clear chords.
 - **SEL**: tap for **HOLD** (the chords go on), hold for **BROWNOUT** (the voltage collapses, and surges back when you let
   go). The collapse takes from half a second to **five minutes**.
@@ -26,7 +27,7 @@ always open. Around **1 V** they break: only the peaks get through, and the soun
 - **GRIND** (a second distortion), **SAG**, **SUB** (a clean octave under the chord), **HALL**, **BRIGHT**.
 - **ARP**: SWELL's finger picking on the chords. **SEQ**: up to 16 steps of chords, single notes and rests.
 - **Not digital-sounding**: the clipping runs at four times the sample rate, so it does not fold false notes back.
-- An ADSR, an LFO (it can move BIAS or FEEDBACK), 55 scales, PURE. **SAVE** keeps your sound, and BROWNOUT starts with it.
+- An ADSR, an LFO (it can move BIAS, FEEDBACK or WAVE), 55 scales, PURE. **SAVE** keeps your sound, and BROWNOUT starts with it.
 - **Dinghy inside**: MIDI in and out, USB audio, FM‑1 Mirror, the backup page.
 
 
@@ -40,7 +41,7 @@ BROWNOUT builds like [Dinghy](https://github.com/zvenson/dinghy), the platform i
 JieLi toolchain (`tools/get_toolchain.sh`) and three files of the JieLi AC79 SDK, then `sh build.sh` (macOS: through
 Docker). `sh tests/run_host.sh` runs it on your computer: the screens as PNG, the sound as WAV; `python3
 tests/sound_check.py` (with numpy) checks the tuning, how the fuzz breaks at each voltage, the chords, HOLD, BROWNOUT, the
-folding, the HALL, SUB, FEEDBACK, ARP, SEQ, SAVE and the worst case.
+folding, the HALL, the WAVE shapes, SUB, FEEDBACK, ARP, SEQ, SAVE and the worst case.
 Every push to `main` builds the package on GitHub and leaves it on the `build` branch; a pull request leaves its own on
 `build-` and its name. A release is a pull request that raises the version and adds to the changelog: merging it tags it
 and publishes the release.

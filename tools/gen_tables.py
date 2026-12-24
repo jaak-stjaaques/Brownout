@@ -10,6 +10,8 @@
   lp_k        a one-pole low-pass's coefficient for a cutoff in quarter semitones from MIDI note 0 (Q16)
   hz_q8       each MIDI note's frequency (Q8)
   saw_lv      a falling saw with 256, 128 .. 4 harmonics (half scale, Q15): no harmonic above what 44.1 kHz can hold
+  par_lv      the saw's integral, the same harmonics (x 131072): two of it, shifted, make every triangle
+  wave_was    0.0.2's WAVE (sine .. saw mixed) -> the place on the new WAVE that sounds most like it (measured)
   tr1_tab     the first transistor: a soft clip, in -2 .. 2, out -0.5 .. 0.5
   tr2_tab     the second one: cut off under 0, full on over 1, soft corners; in -0.5 .. 1.5
   tanh_tab    tanh, in -4 .. 4
@@ -62,6 +64,27 @@ for lv in range(7):
     for i in range(1025):
         saw.append(round(16384 * sum(a[h - 1] * s[h * i % 1024] for h in range(1, H + 1))))
 table("int16_t", "saw_lv", saw, 16)
+
+par, amps = [], []
+for lv in range(7):
+    H = 256 >> lv
+    a = [(2 / math.pi) / h * (0.5 + 0.5 * math.cos(math.pi * h / (H + 1))) ** 0.5 for h in range(1, H + 1)]
+    if lv == 0:
+        amps = a
+    c = [math.cos(2 * math.pi * i / 1024) for i in range(1024)]
+    for i in range(1025):
+        par.append(round(-131072 * sum(a[h - 1] / (2 * math.pi * h) * c[h * i % 1024] for h in range(1, H + 1))))
+table("int16_t", "par_lv", par, 16)
+
+
+# 0.0.2's WAVE -> the new one: matched by ear's stand-in, the old and new firmware played side by side on this computer
+# (the fuzz's sound at 2.50 V and 1.10 V, its spectrum and how often it breaks), then smoothed
+was_at = [(0, 0), (10, 30), (30, 41), (40, 42), (55, 44), (60, 45), (80, 50), (100, 50)]
+was = []
+for v in range(101):
+    (x0, y0), (x1, y1) = next((p, q) for p, q in zip(was_at, was_at[1:]) if p[0] <= v <= q[0])
+    was.append(round(y0 + (y1 - y0) * (v - x0) / (x1 - x0)))
+table("uint8_t", "wave_was", was, 20)
 
 table("int16_t", "tr1_tab", [round(32767 * (unit(0.5 + (-2 + 4 * i / 1024), 0.09) - 0.5)) for i in range(1025)], 16)
 table("int16_t", "tr2_tab", [round(32767 * unit(-0.5 + 2 * i / 1024, 0.07)) for i in range(1025)], 16)

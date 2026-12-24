@@ -25,6 +25,8 @@ run "SMK-37: velocity, a pad, an outer key, the pitch wheel" env BOARD=smk37 sh 
 run "FM-1 basics: GLOBAL page, click, PLAY, a MIDI clock, bend, sustain, CC 7, all notes off" sh tests/run_host.sh tests/scripts/basics.txt
 cc -O1 -w -DDINGHY_HOST -DAPP_VER=\"t\" -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -o "$OUT/chord_test" tests/chord_test.c
 run "the chords: every one on every step of every scale and key, in the scale" "$OUT/chord_test"
+cc -O1 -w -DDINGHY_HOST -DAPP_VER=\"t\" -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -o "$OUT/wave_test" tests/wave_test.c -lm
+run "WAVE: each shape what it says, nothing above its row, smooth click to click, the readout, 0.0.2's WAVE moved" "$OUT/wave_test"
 run "the sound check: the tuning, BIAS, FUZZ, the chords, HOLD, BROWNOUT, folding, AROUND, ROOM, STRING, every sound, the worst case" python3 tests/sound_check.py
 run "MIDI clock sync: locked to a master for 5 minutes, no drift (kit_clock.h)" python3 tests/clock_sync_test.py
 $CC -Ifirmware/hal -Ifirmware/src -o "$OUT/backup_test" tests/backup_test.c

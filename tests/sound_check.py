@@ -16,6 +16,8 @@
   AROUND    more of the octave round the fuzz: the notes of the chord stand out more
   HALL      it goes on after the sound, longer when turned up
   STRING    its harmonics move by themselves; SAW's do not
+  WAVE      SINE, TRIANGLE, SAW, SQUARE, PULSE each sound, and each is what it says (the even harmonics, the width)
+  WAVE LFO  the LFO on WAVE moves the sound's harmonics; the knob alone does not
   SUB       an octave under the chord, much louder at 100 than at 0
   BRIGHT    darker at 0, brighter at 100
   FEEDBACK  it howls on one harmonic, more with more FEEDBACK
@@ -222,7 +224,7 @@ def string():
     print("STRING")
     mv = []
     for w in (15, 40):
-        a = run(f"wave{w}", [*KEY_A, f"400 btn {EDIT}", f"410 enc {K1} 15", *([f"420 enc {K1} 1"] if w == 40 else []), f"430 enc {K2} -50",
+        a = run(f"wave{w}", [*KEY_A, f"400 btn {EDIT}", f"410 enc {K1} 2", *([f"412 enc {K1} 9", f"414 enc {K1} 9", f"420 enc {K1} 1"] if w == 40 else []), f"430 enc {K2} -50",
                              f"440 enc {K3} -9", f"460 btn {HOME}", f"470 enc {K1} {volt(4.5)}", f"480 enc {K2} -50", f"1000 keys {A1}", "21000 keys 0"], 21000)
         h = []
         for t in np.arange(2, 20, 1.0):
@@ -230,6 +232,45 @@ def string():
             h.append([10 * math.log10(s[np.abs(f - 55 * k) < 6].max()) for k in range(2, 9)])
         mv.append(float(np.mean(np.std(np.array(h), 0))))
     check(mv[1] > 3 * mv[0], f"harmonics 2 to 8 wander by {mv[0]:.1f} dB on SAW, {mv[1]:.1f} dB on STRING")
+
+
+WAVE_AT = {0: ["410 enc 2 -15", "412 enc 2 -15"], 25: ["410 enc 2 -15"], 50: ["410 enc 2 2"], 75: ["410 enc 2 2", "412 enc 2 9"],
+           100: ["410 enc 2 2", "412 enc 2 9", "414 enc 2 9"]}   # (from 44: each shape stops the knob on the way)
+CLEAN = [*KEY_A, f"400 btn {EDIT}", f"430 enc {K2} -50", f"440 enc {K3} -6", f"460 btn {HOME}", f"470 enc {K1} {volt(4.5)}",
+         f"480 enc {K2} -25", f"490 btn {FX}", f"492 enc {K1} -50", f"493 enc {K2} -50", f"494 enc {K3} -50", f"496 btn {EDIT}"]
+# (one note, no DETUNE, little fuzz, no GRIND, SAG or SUB)
+
+
+def harmonics(a, t0, t1, f0=55.0, n=6):
+    s, f = spec(seg(a, t0, t1))
+    return np.array([s[np.abs(f - f0 * k) < 5].max() for k in range(1, n + 1)])
+
+
+def wave_shapes():
+    print("WAVE")
+    names = {0: "SINE", 25: "TRIANGLE", 50: "SAW", 75: "SQUARE", 100: "PULSE"}
+    r = {}
+    for p, turn in WAVE_AT.items():
+        a = run(f"shape{p}", [*LOW, *[t.replace("400 ", "410 ").replace("enc 2", f"enc {K1}") for t in [f"405 btn {EDIT}", f"406 enc {K3} -6", *turn]], *HOLD10], 13000)
+        h = harmonics(a, 3, 9, n=8)
+        r[p] = 10 * np.log10(h[1:] / h[0])
+        measure(f"1.10 V, {names[p]:8s}", a, 1.5, 9)
+        print(f"        breaks {breaks(seg(a, 2, 9))[0]} times, choked {breaks(seg(a, 2, 9))[1]:.0f} % of the time")
+    # (the shapes, each against the one before: how far apart their harmonics are, one note through the fuzz at 1.10 V)
+    far = [float(np.sqrt(np.mean((r[p] - r[p - 25]) ** 2))) for p in (25, 50, 75, 100)]
+    check(min(far) > 1.5, "each shape sounds unlike the one before, through the fuzz: harmonics 2 .. 8 apart by " +
+          ", ".join(f"{f:.1f}" for f in far) + " dB")
+
+
+def wave_lfo():
+    print("WAVE LFO")
+    mv = []
+    for on in (0, 1):
+        lfo = [f"500 btn {LFO}", f"510 btn {LFO}", f"520 enc {K1} 5", f"530 enc {K2} 10", f"540 enc {K3} 35", f"550 enc {K4} -4"] if on else []
+        a = run(f"wavelfo{on}", [*CLEAN, f"410 enc {K1} 2", *lfo, "1000 keys 16", "21000 keys 0"], 21000)
+        h = np.array([10 * np.log10(harmonics(a, t, t + 0.5)) for t in np.arange(2, 20, 0.5)])
+        mv.append(float(np.mean(np.std(h[:, 1:] - h[:, :1], 0))))
+    check(mv[1] > 3 * mv[0] and mv[1] > 3, f"harmonics 2 to 6 against the 1st move by {mv[0]:.1f} dB with WAVE alone, {mv[1]:.1f} dB with the LFO on it")
 
 
 def measure(name, a, t0, t1):
@@ -335,8 +376,9 @@ def worst():
 
 build("dinghy")
 build("dinghy2x", "-DOS_START=2")
-for t in (pitch, silence, bias, fuzz_and_chords, dying, hold, brownout, folding, around, hall, string, sub_bright, feedback, arp, seq_check,
+for t in (pitch, silence, bias, fuzz_and_chords, dying, hold, brownout, folding, around, hall, string, wave_shapes, wave_lfo, sub_bright, feedback, arp, seq_check,
           save, worst):
-    t()
+    if len(sys.argv) < 2 or t.__name__ in sys.argv[1:]:   # (tests/sound_check.py feedback: only that one)
+        t()
 print("\n" + ("ALL PASSED" if not fails else f"{len(fails)} FAILED"))
 sys.exit(1 if fails else 0)

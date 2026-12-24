@@ -3,7 +3,7 @@
  * voltage it runs on, and around 1 V it breaks. Made for drones. The sound: brownout.h.
  *
  *   HOME  BIAS (0.80 .. 8.00 V), FUZZ, AROUND (how much of the octave goes round the fuzz), BRIGHT
- *   EDIT  WAVE (sine .. saw, STRING), DETUNE, CHORD, OCTAVE
+ *   EDIT  WAVE (sine, triangle, saw, square, pulse, morphing; STRING), DETUNE, CHORD, OCTAVE
  *   ENV   ATTACK, DECAY, SUSTAIN, RELEASE
  *   FX    GRIND, SAG, SUB, HALL
  *   ARP   PATTERN, RATE, RING, FEEL (SWELL's picking). ARP again: on / off
@@ -190,7 +190,8 @@ enum {
     NPARAM
 };
 typedef struct { uint8_t lo, hi, step; } pdef_t;
-#define WAVE_STRING 101u                        /* (WAVE: 0 sine .. 100 saw, then this) */
+#define WAVE_STRING 101u                        /* (WAVE: 0 sine, 25 triangle, 50 saw, 75 square, 100 pulse, then this) */
+static int32_t wave_pub;                        /* (where the wave is now, Q8: for the readout and the picture) */
 static const pdef_t pdef[NPARAM] = {
     {0, 84, 1}, {0, 100, 2}, {0, 100, 2}, {0, 100, 2},
     {0, WAVE_STRING, 3}, {0, 100, 2}, {0, CHORDS - 1, 1}, {0, 100, 2},
@@ -207,10 +208,10 @@ static int32_t floor_mv(uint8_t v) { return 600 + v * 50; }
 
 typedef struct { uint8_t v[NPARAM]; uint8_t pad[32 - NPARAM]; } patch_t;
 static patch_t pat;
-/* the starting sound (0.0.1's MAINS; BRIGHT 78 is its old 60) */
+/* the starting sound (0.0.1's MAINS; BRIGHT 78 is its old 60; WAVE 44 its old 55: a triangle leaning most of the way to a saw) */
 static const uint8_t defaults[NPARAM] = {
     VOLT(250), 50, 47, 78,
-    55, 40, 6, 70,
+    44, 40, 6, 70,
     12, 50, 100, 62,
     38, 50, 50, 30,
     LT_BIAS, 20, 30, LS_WALK, 0,
@@ -243,7 +244,8 @@ static int seq_ok(const seq_t *q)
 /* ---------------------------------------------------------------------------------------------- SAVE
  * One sound: SAVE keeps it, with the SEQ and the GLO settings, and BROWNOUT starts with it. Held: the starting sound. */
 static struct { uint32_t magic; patch_t pat; seq_t seq; } store;
-#define BWN_MAGIC 0x324E5742u                 /* "BWN2" */
+#define BWN_MAGIC 0x334E5742u                 /* "BWN3" (0.0.3: the new WAVE) */
+#define BWN_MAGIC2 0x324E5742u                /* "BWN2": 0.0.2's, its WAVE moved to the place that sounds like it */
 #define BWN_BLOB 0u
 static int patch_ok(const patch_t *q)           /* a sound read from flash, checked value by value */
 {
@@ -258,7 +260,8 @@ static void starting_sound(void)
 static void store_load(void)
 {
     starting_sound();
-    if (blob_load(BWN_BLOB, &store, sizeof store) < 0 || store.magic != BWN_MAGIC) return;
+    if (blob_load(BWN_BLOB, &store, sizeof store) < 0 || (store.magic != BWN_MAGIC && store.magic != BWN_MAGIC2)) return;
+    if (store.magic == BWN_MAGIC2 && store.pat.v[PR_WAVE] <= 100u) store.pat.v[PR_WAVE] = wave_was[store.pat.v[PR_WAVE]];
     if (patch_ok(&store.pat)) pat = store.pat;
     if (seq_ok(&store.seq)) seq = store.seq;
 }
@@ -294,8 +297,21 @@ static void sound_publish(void)
     const uint8_t *v = pat.v;
     if (first || v[PR_BIAS] != was[PR_BIAS]) bias_p = volt_p(bias_mv(v[PR_BIAS]));
     if (first || v[PR_FLOOR] != was[PR_FLOOR]) floor_p = volt_p(floor_mv(v[PR_FLOOR]));
-    if (first || (v[PR_WAVE] != was[PR_WAVE] && v[PR_WAVE] < WAVE_STRING)) waves_make(v[PR_WAVE] >= 100u ? 32768 : v[PR_WAVE] * 328);
-    if (v[PR_WAVE] == WAVE_STRING && fm1_ms - string_ms >= 6u) { string_ms = fm1_ms; string_row(string_l); string_l = (string_l + 1u) % NLV; }
+    if (v[PR_WAVE] < WAVE_STRING) {             /* the wave: where WAVE is, and where the LFO moves it */
+        static int32_t pq_was = -1;
+        static uint32_t wave_ms;
+        int32_t pq = v[PR_WAVE] * 256;
+        uint8_t moved = v[PR_LFO_ON] && v[PR_LFO_DEPTH] && v[PR_LFO_TGT] == LT_WAVE;
+        if (moved) pq = clampi(pq + (int32_t)(((int64_t)lfo_now_pub * (v[PR_LFO_DEPTH] * 25600 / 100)) >> 15), 0, 25600);
+        if (first || was[PR_WAVE] == WAVE_STRING) up_make();
+        /* (turned: at once; moved by the LFO: every 6 ms at most, like STRING: the redraw between the audio blocks) */
+        if (first || was[PR_WAVE] == WAVE_STRING || v[PR_WAVE] != was[PR_WAVE] || (pq != pq_was && fm1_ms - wave_ms >= 6u)) {
+            waves_make(pq);
+            pq_was = pq;
+            wave_ms = fm1_ms;
+            wave_pub = pq;
+        }
+    } else if (fm1_ms - string_ms >= 6u) { string_ms = fm1_ms; string_row(string_l); string_l = (string_l + 1u) % NLV; }
     if (first || v[PR_CHORD] != was[PR_CHORD] || v[PR_DETUNE] != was[PR_DETUNE]) {
         chord_now = v[PR_CHORD];
         detune_q8 = v[PR_DETUNE] * v[PR_DETUNE] * 367 / 1000;   /* (40: 0.35 % either side, 100: 2.2 %) */
@@ -310,7 +326,7 @@ static void sound_publish(void)
     drive_q12 = 6554 + (v[PR_GRIND] > 38u ? (v[PR_GRIND] - 38) * 160 : 0);
     sag_q12 = v[PR_SAG] * 4096 / 50;
     sub_q15 = v[PR_SUB] * 100;
-    fb_q15 = v[PR_FEEDBACK] * v[PR_FEEDBACK] * 327 / 100;   /* (a curve: the howl comes in gradually) */
+    fb_q15 = v[PR_FEEDBACK] * v[PR_FEEDBACK] * 327 / 100;   /* (a curve: the howl comes in gradually; held lower at the top in the engine) */
     {   /* the howl's tail, after the chords: heard for ~2 s (FEEDBACK low) .. ~5 s (full); -60 dB after 3 .. 7.5 s */
         uint32_t tail = 3000u + 4500u * v[PR_FEEDBACK] / 100u, i = 0;
         while (i < 100u && time_ms[i] < tail) i++;
@@ -542,7 +558,14 @@ static void fmt_param(char *b, uint8_t id)
     case PR_BIAS: put_volts(b, bias_mv(v)); return;
     case PR_FLOOR: put_volts(b, floor_mv(v)); return;
     case PR_FALL: fmt_ms(b, collapse_ms[v]); return;
-    case PR_WAVE: if (!v) put_str(b, "SINE"); else if (v == WAVE_STRING) put_str(b, "STRING"); else if (v == 100u) put_str(b, "SAW"); else fmt(b, v, "%"); return;
+    case PR_WAVE: {                             /* the shape, or between two: how far to the next; past SQUARE the width */
+        static const char *const shape[] = {"SINE", "TRIANGLE", "SAW", "SQUARE", "PULSE 10%"}, *const way[] = {"SIN>TRI ", "TRI>SAW ", "SAW>SQR "};
+        if (v == WAVE_STRING) put_str(b, "STRING");
+        else if (v % 25u == 0u) put_str(b, shape[v / 25u]);
+        else if (v > 75u) fmt(put_str(b, "PULSE "), 50 - (int32_t)(v - 75u) * 40 / 25, "%");
+        else fmt(put_str(b, way[v / 25u]), (int32_t)(v % 25u) * 4, "%");
+        return;
+    }
     case PR_CHORD: put_str(b, chords[v % CHORDS].name); return;
     case PR_ATK: fmt_ms(b, time_ms[v]); return;
     case PR_DEC: case PR_REL: fmt_ms(b, time_ms[v]); return;
@@ -909,7 +932,12 @@ static void param_turn(uint8_t id, int32_t d)
     int32_t v = pat.v[id];
     if (id == PR_WAVE) {                        /* (STRING is one click past SAW, and one click back from it) */
         if (v == WAVE_STRING) { if (d < 0) pat.v[id] = 100; return; }
-        if (v < 100) { pat.v[id] = (uint8_t)step_clamp(v, d * pdef[id].step, 0, 100); return; }
+        if (v < 100 || d < 0) {                 /* (and it stops at each shape on the way: 25, 50, 75) */
+            int32_t t = step_clamp(v, d * pdef[id].step, 0, 100);
+            for (int32_t k = 25; k <= 75; k += 25) if ((v < k && t > k) || (v > k && t < k)) { t = k; if (d > 0) break; }
+            pat.v[id] = (uint8_t)t;
+            return;
+        }
     }
     pat.v[id] = (uint8_t)step_clamp(v, d * pdef[id].step, pdef[id].lo, pdef[id].hi);
     if (id == PR_LFO_DEPTH && d > 0) pat.v[PR_LFO_ON] = 1;
@@ -983,7 +1011,7 @@ static void draw_footer(uint8_t page)
     switch (page) {
     case P_HOME: ui_footer(hold_on ? "SEL: LET GO  HOLD: BROWNOUT" : "SEL: HOLD  HOLD: BROWNOUT", hold_on ? C_AMBER : C_OFF); break;
     case P_FX: ui_footer("SAG: LOUD PULLS THE VOLTS DOWN", C_OFF); break;
-    case P_EDIT: ui_footer("WAVE: SINE .. SAW, STRING", C_OFF); break;
+    case P_EDIT: ui_footer("WAVE: SINE .. PULSE, STRING", C_OFF); break;
     case P_ENV: ui_footer("THE ENVELOPE FEEDS THE FUZZ", C_OFF); break;
     case P_LFO: ui_footer("LFO: ON / OFF", C_OFF); break;
     case P_ARP: ui_footer("ARP: ON / OFF", C_OFF); break;
@@ -1004,7 +1032,7 @@ static uint32_t page_state(uint8_t page)
         if (out_lev_pub > 60) MIX(fm1_ms / 40u);
         break;
     case P_FX: MIX(volt_pub / 20); break;
-    case P_EDIT: MIX(age_ctr); if (pat.v[PR_WAVE] == WAVE_STRING) MIX(fm1_ms / 100u); break;
+    case P_EDIT: MIX(age_ctr); MIX(wave_pub >> 6); if (pat.v[PR_WAVE] == WAVE_STRING) MIX(fm1_ms / 100u); break;
     case P_LFO: MIX(lfo_ph_pub >> 25); MIX(lfo_now_pub >> 10); break;
     case P_ARP: MIX(arp_pos_pub); for (uint32_t i = 0; i < STRINGS; i++) MIX(pick_flash[i]); MIX(fm1_ms / 50u); break;
     case P_SEQ: MIX(seq.n); MIX(seq_step_pub); MIX(rec_on); for (uint32_t i = 0; i < seq.n; i++) { MIX(seq.note[i]); MIX(seq.kind[i]); } break;
