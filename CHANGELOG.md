@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.3
+
+- **FEEDBACK** no longer stops with the chords: when they have gone, the howl goes on by itself and fades away evenly,
+  for about 2 seconds with a little FEEDBACK and about 5 with a lot. (0.0.2 on a real FM-1: LOAD 53 % at 4X.)
+- **FEEDBACK** at the top no longer swamps the sound: at 100 its harmonic is about half of the sound (it was two thirds),
+  at 50 a third (as before), the bottom unchanged.
+- **WAVE** is now a row of shapes that turn smoothly into one another: **SINE**, **TRIANGLE**, **SAW**, **SQUARE** and
+  **PULSE** (from 50 % down to 10 % wide), then **STRING** one click past the end, as before. Turning it, the knob stops
+  on each shape; in between it reads, for instance, SAW>SQR 48%. Every shape is drawn without harmonics the FM-1 can't
+  play, so turning it makes no false notes. At a low BIAS each shape breaks in its own way.
+- **WAVE** is also an LFO target: the LFO sweeps the wave back and forth around the knob. The wave is redrawn between
+  the audio blocks, so LOAD stays the same (a fast LFO moves it in small steps, every 6 ms).
+- The starting sound's WAVE is moved to the place on the new knob that sounds most like the old one, and so is a
+  sound you saved with 0.0.2.
+
 ## 0.0.2
 
 After playing 0.0.1 on a real FM-1 (LOAD 44 %, FUZZ RATE 4X, no crackles).

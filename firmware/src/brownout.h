@@ -82,8 +82,8 @@ static int32_t volt_p(int32_t mv)               /* (the main loop) */
 }
 
 /* ============================================================================ the main loop's settings (published) */
-enum { LT_BIAS, LT_AROUND, LT_BRIGHT, LT_PITCH, LT_FEEDBACK, LFO_TARGETS };
-static const char *const lfo_target_names[LFO_TARGETS] = {"BIAS", "AROUND", "BRIGHT", "PITCH", "FEEDBACK"};
+enum { LT_BIAS, LT_AROUND, LT_BRIGHT, LT_PITCH, LT_FEEDBACK, LT_WAVE, LFO_TARGETS };
+static const char *const lfo_target_names[LFO_TARGETS] = {"BIAS", "AROUND", "BRIGHT", "PITCH", "FEEDBACK", "WAVE"};
 enum { LS_SINE, LS_TRIANGLE, LS_SQUARE, LS_RANDOM, LS_WALK, LFO_SHAPES };
 static const char *const lfo_shape_names[LFO_SHAPES] = {"SINE", "TRIANGLE", "SQUARE", "RANDOM", "WALK"};
 
@@ -156,16 +156,61 @@ static void ev_send(uint8_t type, uint8_t note, int32_t step, uint8_t kind)   /*
 }
 
 /* =============================================================================================== the waves
- * main_tab: what goes into the fuzz, sine .. saw by WAVE. up_tab: the octave's wave, a saw with a narrow pulse in it. An
- * octave a row: each row has half the harmonics of the one before. (Half scale: 16384 = 1.0; up_tab 16384 = 2.0) */
+ * main_tab: what goes into the fuzz, by WAVE: SINE, TRIANGLE, SAW, SQUARE, PULSE, each turning into the next. up_tab:
+ * the octave's wave, a saw with a narrow pulse in it. An octave a row: each row has half the harmonics of the one
+ * before. (Half scale: 16384 = 1.0; up_tab 16384 = 2.0) */
 static int16_t main_tab[NLV][1025] POOL, up_tab[NLV][1025] POOL;
-static void waves_make(int32_t saw_q15)         /* (the main loop, when WAVE is turned) */
+static void up_make(void)                       /* (the octave's wave: after STRING drew its own) */
 {
     for (uint32_t l = 0; l < NLV; l++)
-        for (uint32_t i = 0; i <= 1024u; i++) {
-            main_tab[l][i] = (int16_t)(((sine1k[i] >> 1) * (32768 - saw_q15) + saw_lv[l * 1025u + i] * saw_q15) >> 15);
+        for (uint32_t i = 0; i <= 1024u; i++)
             up_tab[l][i] = (int16_t)((saw_lv[l * 1025u + i] * 1331 - saw_lv[l * 1025u + ((i + 184u) & 1023u)] * 768) >> 11);
+}
+/* One row at a place on WAVE (Q8: 0 .. 25600). Every shape is made of the band-limited rows, so none of them has a
+ * harmonic the row can't hold:
+ *   SINE -> TRIANGLE   the two mixed (a cosine: in step with the triangle)
+ *   TRIANGLE -> SAW    the peak moves to the end: a triangle is two of the saw's integral, shifted by where its peak is
+ *   SAW -> SQUARE      a second saw, upside down, half a cycle later, grows in
+ *   SQUARE -> PULSE    the two saws closer together: 50 % .. 10 % */
+static void wave_row(uint32_t l, int32_t pq)
+{
+    const int16_t *sw = &saw_lv[l * 1025u], *pr = &par_lv[l * 1025u];
+    int16_t *o = main_tab[l];
+    uint32_t seg = (uint32_t)pq / 6400u;
+    int32_t m = (pq - (int32_t)seg * 6400) * 32768 / 6400;
+    if (seg > 3u) { seg = 3u; m = 32768; }
+    if (seg == 0u) {
+        for (uint32_t i = 0; i < 1024u; i++) {
+            int32_t t = (pr[(i + 512u) & 1023u] - pr[i]) >> 1;   /* (the triangle: A = 512) */
+            o[i] = (int16_t)clampi(((sine1k[(i + 256u) & 1023u] >> 1) * (32768 - m) + t * m) >> 15, -32767, 32767);
         }
+    } else if (seg == 1u) {
+        int32_t A = (512 * (32768 - m)) >> 15, f = 32768;    /* (where the peak is, in 1024ths of a cycle) */
+        if (A < 32) { f = A * 1024; A = 32; }                /* (the last steps: into the saw itself) */
+        int32_t k = (int32_t)((131072u << 8) / (uint32_t)(A * (1024 - A)));
+        for (uint32_t i = 0; i < 1024u; i++) {
+            int32_t t = clampi(((pr[(i + (uint32_t)A) & 1023u] - pr[i]) * k) >> 8, -32767, 32767);
+            o[i] = (int16_t)((t * f + sw[i] * (32768 - f)) >> 15);
+        }
+    } else if (seg == 2u) {
+        int32_t g = 32768 - ((m * 9175) >> 15);              /* (1 .. 0.72: the square no louder than the saw) */
+        for (uint32_t i = 0; i < 1024u; i++) {
+            int32_t v = sw[i] - ((sw[(i + 512u) & 1023u] * m) >> 15);
+            o[i] = (int16_t)clampi((v * g) >> 15, -32767, 32767);
+        }
+    } else {
+        int32_t W = 512 - ((m * 410) >> 15), g = 23593 + ((m * 9175) >> 15);   /* (the width, 1024ths; 0.72 .. 1) */
+        int32_t sc = (int32_t)(((int64_t)g * 1024) / (2048 - 2 * W));          /* (the lower step at -1) */
+        for (uint32_t i = 0; i < 1024u; i++) {
+            int32_t v = sw[i] - sw[(i + (uint32_t)W) & 1023u];
+            o[i] = (int16_t)clampi((v * sc) >> 15, -32767, 32767);
+        }
+    }
+    o[1024] = o[0];
+}
+static void waves_make(int32_t pq)              /* (the main loop: when WAVE is turned, or the LFO moves it) */
+{
+    for (uint32_t l = 0; l < NLV; l++) wave_row(l, pq);
 }
 /* STRING: one row of the tables redrawn (the main loop, a row every few ms): the saw, and twelve harmonics on it that
  * each wander between louder and softer. Every row wanders by itself, so notes an octave apart move apart */
@@ -322,6 +367,11 @@ static struct {
 } fz;
 static int32_t in_lp, h3, sh_lp, ge, t1, t2, u_hp, u_lp, u_h90;
 static int32_t fb_low, fb_band, fb_sig, fb_bloom;   /* the FEEDBACK's band, and how far it has bloomed (Q23) */
+/* the howl's tail: when the chords are gone, it keeps howling by itself and fades evenly, 2 s (FEEDBACK low) .. 5 s
+ * (full) to -60 dB, from the level it had */
+static volatile int32_t fb_tail_fall = 16000000;   /* its fall a block (Q24; the main loop) */
+static int32_t tail_q30, tail_from, w_env, howl_env, howl_kept;   /* (howl_env: the howl's own level, in the band) */
+static uint8_t tail_on, tail_done;
 static int32_t sag_st, drift, brown_q30;
 static uint32_t drift_rnd = 0x9E3779B9u, hiss_rnd = 0x2545F491u;
 static uint32_t prev_hold;
@@ -575,8 +625,27 @@ static void brownout_block(int32_t *out, uint32_t frames)
 
         /* ---- FEEDBACK: its level (blooming over ~1.5 s while a chord sounds), its band on a harmonic of the newest */
         int32_t fbl = clampi(fb_q15 + (tgt == LT_FEEDBACK ? lfo : 0), 0, Q15);
-        if (sounding || top > 600) fb_bloom += ((Q15 << 8) - fb_bloom) >> 12; else fb_bloom -= fb_bloom >> 9;
-        int32_t fbg = mul15(mul15(fbl, fb_bloom >> 8), clampi(top * 2, 0, Q15));   /* (how loud the howl gets) */
+        /* (0.0.3: held lower at the top, 0.33 of what it was; the middle a little lower, the bottom as it was) */
+        fbl = (int32_t)(((int64_t)fbl * 56689) / (32768 + ((fbl * 17) >> 2)));
+        uint8_t gone = !sounding && top < 300;
+        if (sounding) howl_kept = howl_env;      /* (how loud the howl was while the keys were down) */
+        if (!gone) tail_on = tail_done = 0;
+        else if (!tail_on && !tail_done && fbl > 0 && fb_bloom > (Q15 << 6)) {
+            tail_on = 1; tail_q30 = 1 << 30; tail_from = howl_kept > w_env ? howl_kept : w_env;
+        }
+        int32_t tgain = 4096;                   /* (Q12: what the fuzz's sound is turned to in the tail) */
+        if (tail_on) {
+            tail_q30 = (int32_t)(((int64_t)tail_q30 * fb_tail_fall) >> 24);
+            if (tail_q30 < 1 << 20) {           /* (-60 dB: the end; the loop let go) */
+                tail_on = 0; tail_done = 1; fb_band = fb_low = fb_sig = 0; fb_bloom = 0; tgain = 0;
+            } else {
+                int32_t target = (int32_t)(((int64_t)tail_from * tail_q30) >> 30);
+                tgain = clampi(target * 4096 / (w_env > 64 ? w_env : 64), 0, 65536);
+            }
+        } else if (tail_done) tgain = 0;
+        if (sounding || top > 600) fb_bloom += ((Q15 << 8) - fb_bloom) >> 12; else if (!tail_on) fb_bloom -= fb_bloom >> 9;
+        /* (how loud the howl gets: with the chords; in the tail it keeps itself going, whatever FEEDBACK is) */
+        int32_t fbg = tail_on ? mul15(fbl > 12000 ? fbl : 12000, fb_bloom >> 8) : mul15(mul15(fbl, fb_bloom >> 8), clampi(top * 2, 0, Q15));
         int32_t fcoef = 4000;
         if (newest >= 0) fcoef = clampi((int32_t)(pitch_inc(ch[newest].root + fb_harm) / 20861u), 300, 15000);
 
@@ -670,7 +739,14 @@ static void brownout_block(int32_t *out, uint32_t frames)
                 int32_t hp = w - fb_low - ((fb_band * 2458) >> 15);   /* (Q 13) */
                 fb_band = clampi(fb_band + ((fcoef * hp) >> 15), -400000, 400000);
                 int32_t u = (fb_band * 2458) >> 15;   /* (it always howls; FEEDBACK sets how loud: a soft ceiling) */
+                howl_env += ((u < 0 ? -u : u) - howl_env) >> 9;
                 fb_sig = (tab1k(tanh_tab, clampi(u * 2 + 32768, 0, 65535)) * fbg) >> 16;
+            }
+
+            {   /* (the tail: the fuzz's sound followed, and turned to fade evenly) */
+                int32_t aw = w < 0 ? -w : w;
+                w_env += (aw - w_env) >> 8;
+                if (tgain != 4096) w = (int32_t)(((int64_t)w * tgain) >> 12);
             }
 
             /* ---- BRIGHT, and the octave that went round the fuzz: it opens and closes with it */
